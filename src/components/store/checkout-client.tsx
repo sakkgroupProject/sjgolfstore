@@ -5,9 +5,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LockKeyhole, RotateCcw } from "lucide-react";
-import { placeOrderAction, type CheckoutPayload } from "@/app/actions/checkout";
+import {
+  placeOrderAction,
+  createPaymentIntentAction,
+  placeStripeOrderAction,
+  type CheckoutPayload,
+} from "@/app/actions/checkout";
 import { applyDiscountAction, removeDiscountAction } from "@/app/actions/cart";
 import { formatMoney, STATES } from "@/lib/format";
+import { getStripe } from "@/lib/stripe-client";
+import { StripePaymentWrapper } from "@/components/store/stripe-payment";
 
 export type CheckoutLine = {
   id: number;
@@ -51,6 +58,12 @@ export function CheckoutClient({
   const [rateId, setRateId] = useState(rates[0]?.id ?? 0);
   const [discountCode, setDiscountCode] = useState(initialDiscount);
   const [discountMsg, setDiscountMsg] = useState("");
+
+  const [stripePromise] = useState(() => getStripe());
+  const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
+  const [stripeIntentLoading, setStripeIntentLoading] = useState(false);
+  const [isStripeConfigured, setIsStripeConfigured] = useState(false);
+
   const [form, setForm] = useState({
     email: user?.email ?? "",
     phone: "",
@@ -101,6 +114,54 @@ export function CheckoutClient({
     return form.cardName.trim() && form.cardNumber.replace(/\D/g, "").length >= 15 && /^\d{2}\s?\/\s?\d{2}$/.test(form.cardExpiry) && /^\d{3,4}$/.test(form.cardCvc);
   };
 
+  const goToPayment = async () => {
+    setStep(3);
+    setStripeIntentLoading(true);
+    setError("");
+    try {
+      const res = await createPaymentIntentAction({
+        shippingRateId: rateId,
+        state: form.state,
+        country: form.country,
+      });
+      setIsStripeConfigured(res.isConfigured);
+      if (res.ok && res.clientSecret) {
+        setStripeClientSecret(res.clientSecret);
+      }
+    } catch {
+      // Fallback
+    } finally {
+      setStripeIntentLoading(false);
+    }
+  };
+
+  const handleStripeSuccess = async (paymentIntentId: string) => {
+    setPending(true);
+    setError("");
+    const res = await placeStripeOrderAction({
+      paymentIntentId,
+      email: form.email,
+      phone: form.phone,
+      firstName: form.firstName,
+      lastName: form.lastName,
+      address1: form.address1,
+      address2: form.address2,
+      city: form.city,
+      state: form.state,
+      postalCode: form.postalCode,
+      country: form.country,
+      shippingRateId: rateId,
+      notes: form.notes,
+      createAccount: form.createAccount,
+    });
+    setPending(false);
+    if (res.ok && res.orderNumber) {
+      router.push(`/checkout/confirmation?number=${res.orderNumber}`);
+      return;
+    }
+    setError(res.error ?? "Failed to finalize order after payment.");
+  };
+
   const submit = async () => {
     setPending(true);
     setError("");
@@ -134,7 +195,7 @@ export function CheckoutClient({
             return (
               <li key={label} className="flex items-center gap-2">
                 <button
-                  onClick={() => setStep(n)}
+                  onClick={() => (n === 3 ? goToPayment() : setStep(n))}
                   className={`flex items-center gap-2 transition ${step === n ? "text-ink" : step > n ? "text-forest" : "text-ink-soft"}`}
                 >
                   <span
@@ -262,36 +323,85 @@ export function CheckoutClient({
               <button onClick={() => setStep(1)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
                 ← Back to information
               </button>
-              <button onClick={() => setStep(3)} className="btn btn-primary">Continue to payment</button>
+              <button onClick={goToPayment} className="btn btn-primary">Continue to payment</button>
             </div>
           </section>
         ) : null}
 
         {step === 3 ? (
           <section className="space-y-8">
-            <div>
-              <h2 className="text-xl">Payment</h2>
-              <p className="mt-1 text-xs text-ink-soft">
-                All transactions are encrypted. This demo gateway accepts any test card ending in 4242.
-              </p>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <input className="field sm:col-span-2" placeholder="Name on card" value={form.cardName} onChange={(e) => set("cardName", e.target.value)} />
-                <input className="field sm:col-span-2" placeholder="Card number" inputMode="numeric" value={form.cardNumber} onChange={(e) => set("cardNumber", e.target.value)} />
-                <input className="field" placeholder="MM/YY" value={form.cardExpiry} onChange={(e) => set("cardExpiry", e.target.value)} />
-                <input className="field" placeholder="Security code" inputMode="numeric" value={form.cardCvc} onChange={(e) => set("cardCvc", e.target.value)} />
+            {stripeIntentLoading ? (
+              <div className="flex flex-col items-center justify-center py-16 text-center">
+                <div className="size-8 animate-spin rounded-full border-2 border-forest border-t-transparent" />
+                <p className="mt-4 text-sm font-medium text-ink-soft">Initializing secure Stripe checkout…</p>
               </div>
-            </div>
+            ) : isStripeConfigured && stripeClientSecret && stripePromise ? (
+              <div className="space-y-6">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <LockKeyhole className="size-4 text-forest" />
+                    <h2 className="text-xl font-medium">Payment</h2>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-soft">
+                    All transactions are secure and encrypted by Stripe. Pay with credit card, debit card, Apple Pay, or Google Pay.
+                  </p>
+                </div>
 
-            {error ? <p className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
+                <StripePaymentWrapper
+                  stripePromise={stripePromise}
+                  clientSecret={stripeClientSecret}
+                  totalCents={total}
+                  onSuccess={handleStripeSuccess}
+                  onError={(msg) => setError(msg)}
+                  isPending={pending}
+                  setIsPending={setPending}
+                />
 
-            <div className="flex items-center justify-between gap-4">
-              <button onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
-                ← Back to shipping
-              </button>
-              <button onClick={submit} disabled={pending} className="btn btn-primary px-8">
-                {pending ? "Processing…" : `Pay ${formatMoney(total)}`}
-              </button>
-            </div>
+                {error ? <p className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
+
+                <div className="border-t border-line pt-4">
+                  <button onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
+                    ← Back to shipping
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <div className="mb-6 rounded-sm border border-emerald-800/20 bg-emerald-50/60 p-4 text-xs text-emerald-900">
+                  <p className="font-semibold text-forest flex items-center gap-1.5">
+                    <LockKeyhole className="size-3.5" />
+                    Stripe Integration Ready
+                  </p>
+                  <p className="mt-1 text-ink-soft leading-relaxed">
+                    Stripe Elements is configured for this checkout. Add your <code>STRIPE_SECRET_KEY</code> and <code>NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY</code> in <code>.env</code> to activate live Stripe payment methods (Cards, Apple Pay, Google Pay).
+                  </p>
+                </div>
+
+                <div>
+                  <h2 className="text-xl">Payment Details</h2>
+                  <p className="mt-1 text-xs text-ink-soft">
+                    Test payment gateway (accepts test card ending in 4242).
+                  </p>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <input className="field sm:col-span-2" placeholder="Name on card" value={form.cardName} onChange={(e) => set("cardName", e.target.value)} />
+                    <input className="field sm:col-span-2" placeholder="Card number" inputMode="numeric" value={form.cardNumber} onChange={(e) => set("cardNumber", e.target.value)} />
+                    <input className="field" placeholder="MM/YY" value={form.cardExpiry} onChange={(e) => set("cardExpiry", e.target.value)} />
+                    <input className="field" placeholder="Security code" inputMode="numeric" value={form.cardCvc} onChange={(e) => set("cardCvc", e.target.value)} />
+                  </div>
+                </div>
+
+                {error ? <p className="mt-4 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
+
+                <div className="mt-6 flex items-center justify-between gap-4">
+                  <button onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
+                    ← Back to shipping
+                  </button>
+                  <button onClick={submit} disabled={pending} className="btn btn-primary px-8">
+                    {pending ? "Processing…" : `Pay ${formatMoney(total)}`}
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         ) : null}
       </div>

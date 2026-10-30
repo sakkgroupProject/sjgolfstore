@@ -76,6 +76,7 @@ export const TABLE_DDL: string[] = [
     inventory_qty INTEGER NOT NULL DEFAULT 0,
     weight_grams INTEGER NOT NULL DEFAULT 0,
     image_url TEXT NOT NULL DEFAULT '',
+    variant_images JSONB NOT NULL DEFAULT '[]',
     allow_backorder BOOLEAN NOT NULL DEFAULT FALSE,
     position INTEGER NOT NULL DEFAULT 0
   )`,

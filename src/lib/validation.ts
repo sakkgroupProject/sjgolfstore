@@ -74,6 +74,23 @@ export const checkoutSchema = z.object({
   createAccount: z.boolean().optional().default(false),
 });
 
+export const stripeOrderSchema = z.object({
+  paymentIntentId: z.string().min(1, "Payment intent ID is required."),
+  email: emailSchema,
+  phone: phoneSchema,
+  firstName: z.string().trim().min(1, "First name is required.").max(60),
+  lastName: z.string().trim().min(1, "Last name is required.").max(60),
+  address1: z.string().trim().min(3, "Street address is required.").max(160),
+  address2: z.string().trim().max(160).default(""),
+  city: z.string().trim().min(1, "City is required.").max(80),
+  state: z.string().trim().min(2).max(2).toUpperCase(),
+  postalCode: z.string().trim().min(3, "ZIP is required.").max(12),
+  country: z.string().trim().max(60).default("United States"),
+  shippingRateId: z.number().int().positive(),
+  notes: z.string().trim().max(500).default(""),
+  createAccount: z.boolean().optional().default(false),
+});
+
 export const contactSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(80),
   email: emailSchema,

@@ -19,12 +19,13 @@ function applySecurityHeaders(response: NextResponse, request: NextRequest): Nex
   // and styled-jsx-free inline styles; everything else is locked down.
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://js.stripe.com`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://ik.imagekit.io",
-    "media-src 'self' blob:",
-    "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com",
+    "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://ik.imagekit.io https://*.stripe.com",
+    "media-src 'self' blob: https://ik.imagekit.io",
+    "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://api.stripe.com",
+    "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
     "frame-ancestors 'none'",
     "form-action 'self'",
     "base-uri 'self'",
@@ -37,7 +38,7 @@ function applySecurityHeaders(response: NextResponse, request: NextRequest): Nex
   response.headers.set("X-Frame-Options", "DENY");
   response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   response.headers.set("X-DNS-Prefetch-Control", "on");
-  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
+  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=*, usb=()");
   response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   response.headers.set(
     "Strict-Transport-Security",
