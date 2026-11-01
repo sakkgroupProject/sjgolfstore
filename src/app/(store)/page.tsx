@@ -98,7 +98,7 @@ export default async function HomePage() {
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-ink/90 via-ink/20 to-transparent opacity-90 transition-opacity group-hover:opacity-100" />
                 <div className="absolute inset-x-0 bottom-0 p-6 text-white">
-                  <p className="text-[0.65rem] uppercase tracking-[0.2em] text-sand">{c.tagline || c.name}</p>
+
                   <h3 className="mt-1.5 text-xl font-medium tracking-wide">{c.name}</h3>
                   <span className="mt-4 inline-flex items-center gap-2 text-[0.7rem] font-bold uppercase tracking-[0.18em] opacity-0 transition-all duration-300 group-hover:opacity-100 group-hover:translate-x-1">
                     Shop now →
