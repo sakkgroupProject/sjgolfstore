@@ -19,7 +19,7 @@ export default async function AdminMarketing() {
       <PageHeader
         title="Marketing"
         subtitle="Newsletter list, campaigns and tracking integrations"
-        actions={<a href="/api/admin/export?type=newsletter" className="btn btn-light px-4 py-2.5">Export subscribers</a>}
+        actions={<a href="/api/admin/export?type=newsletter" download className="btn btn-light px-4 py-2.5">Export subscribers</a>}
       />
 
       <div className="grid gap-4 sm:grid-cols-4">

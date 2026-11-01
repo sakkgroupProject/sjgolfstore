@@ -705,12 +705,18 @@ export async function seedDatabase() {
 
 /** Creates every table if missing (idempotent DDL from @/db/tables). */
 async function ensureSchema(): Promise<void> {
-  for (const statement of TABLE_DDL) {
-    await pool.query(statement);
+  try {
+    // Fast path: if categories already exists, skip running 24 DDL statements
+    await pool.query("SELECT 1 FROM categories LIMIT 1;");
+    return;
+  } catch {
+    // Run all DDL statements in a single batch query
+    await pool.query(TABLE_DDL.join(";\n"));
   }
 }
 
 let bootstrapPromise: Promise<void> | null = null;
+let isFullySeeded = false;
 
 /**
  * Zero-config bootstrap: creates the full schema when missing, then seeds the
@@ -719,12 +725,14 @@ let bootstrapPromise: Promise<void> | null = null;
  * singleton and every statement is idempotent.
  */
 export async function ensureSeeded() {
+  if (isFullySeeded) return;
   if (bootstrapPromise) return bootstrapPromise;
   bootstrapPromise = (async () => {
     try {
       await ensureSchema();
       const rows = await db.select({ count: sql<number>`count(*)::int` }).from(categories);
       if (Number(rows[0]?.count ?? 0) === 0) await seedDatabase();
+      isFullySeeded = true;
     } catch (error) {
       // If the database is unreachable, retry on the next request.
       bootstrapPromise = null;

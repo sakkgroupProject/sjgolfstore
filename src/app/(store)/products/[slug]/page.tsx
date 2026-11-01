@@ -260,7 +260,7 @@ export default async function ProductPage({ params }: Params) {
               View collection →
             </Link>
           </div>
-          <div className="mt-9 grid grid-cols-2 gap-x-5 gap-y-12 lg:grid-cols-4">
+          <div className="mt-9 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3 xl:grid-cols-4 lg:gap-y-12">
             {related.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}

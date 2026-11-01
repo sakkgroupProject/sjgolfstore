@@ -30,7 +30,7 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             fill
             priority={priority}
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-            className="object-cover transition-transform duration-[900ms] ease-out group-hover:scale-[1.04]"
+            className="object-contain scale-[1.08] transition-transform duration-[700ms] ease-out group-hover:scale-[1.15]"
           />
         ) : null}
         {product.hoverImageUrl ? (
@@ -39,7 +39,7 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             alt=""
             fill
             sizes="(max-width: 640px) 50vw, 25vw"
-            className="object-cover opacity-0 transition-opacity duration-500 group-hover:opacity-100"
+            className="object-contain scale-[1.08] opacity-0 transition-all duration-500 group-hover:opacity-100 group-hover:scale-[1.15]"
           />
         ) : null}
 

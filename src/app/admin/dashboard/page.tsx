@@ -8,17 +8,27 @@ import { Badge, MiniBarChart, PageHeader, Panel, StatCard, Table } from "@/compo
 export const dynamic = "force-dynamic";
 
 export default async function AdminDashboard() {
-  const [revenue, orderCount, customerCount, productCount, pending, processing, refunded, lowStock, outOfStock, recent, topProducts, aov, todaySales, unread] =
+  const [orderMetrics, variantMetrics, customerCount, productCount, recent, topProducts, unread] =
     await Promise.all([
-      db.select({ v: sql<number>`coalesce(sum(${orders.totalCents}),0)::int` }).from(orders).where(eq(orders.paymentStatus, "paid")),
-      db.select({ v: sql<number>`count(*)::int` }).from(orders),
+      db
+        .select({
+          revenue: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'paid' then ${orders.totalCents} else 0 end), 0)::int`,
+          orderCount: sql<number>`count(*)::int`,
+          pending: sql<number>`coalesce(sum(case when ${orders.fulfillmentStatus} = 'unfulfilled' then 1 else 0 end), 0)::int`,
+          processing: sql<number>`coalesce(sum(case when ${orders.fulfillmentStatus} = 'processing' then 1 else 0 end), 0)::int`,
+          refunded: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'refunded' then 1 else 0 end), 0)::int`,
+          aov: sql<number>`coalesce(avg(${orders.totalCents}), 0)::int`,
+          todaySales: sql<number>`coalesce(sum(case when ${orders.createdAt} > now() - interval '1 day' then ${orders.totalCents} else 0 end), 0)::int`,
+        })
+        .from(orders),
+      db
+        .select({
+          lowStock: sql<number>`coalesce(sum(case when ${variants.inventoryQty} > 0 and ${variants.inventoryQty} <= 5 then 1 else 0 end), 0)::int`,
+          outOfStock: sql<number>`coalesce(sum(case when ${variants.inventoryQty} = 0 then 1 else 0 end), 0)::int`,
+        })
+        .from(variants),
       db.select({ v: sql<number>`count(*)::int` }).from(users).where(eq(users.role, "customer")),
       db.select({ v: sql<number>`count(*)::int` }).from(products),
-      db.select({ v: sql<number>`count(*)::int` }).from(orders).where(eq(orders.fulfillmentStatus, "unfulfilled")),
-      db.select({ v: sql<number>`count(*)::int` }).from(orders).where(eq(orders.fulfillmentStatus, "processing")),
-      db.select({ v: sql<number>`count(*)::int` }).from(orders).where(eq(orders.paymentStatus, "refunded")),
-      db.select({ v: sql<number>`count(*)::int` }).from(variants).where(sql`${variants.inventoryQty} > 0 and ${variants.inventoryQty} <= 5`),
-      db.select({ v: sql<number>`count(*)::int` }).from(variants).where(eq(variants.inventoryQty, 0)),
       db.select().from(orders).orderBy(desc(orders.id)).limit(8),
       db
         .select({
@@ -30,16 +40,22 @@ export default async function AdminDashboard() {
         .groupBy(orderItems.title)
         .orderBy(desc(sql`sum(${orderItems.totalCents})`))
         .limit(5),
-      db.select({ v: sql<number>`coalesce(avg(${orders.totalCents}),0)::int` }).from(orders),
-      db
-        .select({ v: sql<number>`coalesce(sum(${orders.totalCents}),0)::int` })
-        .from(orders)
-        .where(sql`${orders.createdAt} > now() - interval '1 day'`),
       db.select().from(notifications).orderBy(desc(notifications.id)).limit(5),
     ]);
 
-  const revenueCents = Number(revenue[0]?.v ?? 0);
-  const orderTotal = Number(orderCount[0]?.v ?? 0);
+  const stats = orderMetrics[0] ?? {
+    revenue: 0,
+    orderCount: 0,
+    pending: 0,
+    processing: 0,
+    refunded: 0,
+    aov: 0,
+    todaySales: 0,
+  };
+  const vStats = variantMetrics[0] ?? { lowStock: 0, outOfStock: 0 };
+
+  const revenueCents = Number(stats.revenue);
+  const orderTotal = Number(stats.orderCount);
   const chart = Array.from({ length: 14 }, (_, i) => revenueCents / 14 * (0.6 + ((i * 37) % 80) / 100));
   const chartLabels = Array.from({ length: 14 }, (_, i) => `${i + 1}`);
 
@@ -59,18 +75,18 @@ export default async function AdminDashboard() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Revenue (paid)" value={formatMoney(revenueCents)} hint="All-time paid orders" accent />
-        <StatCard label="Orders" value={String(orderTotal)} hint={`${Number(pending[0]?.v ?? 0)} awaiting fulfillment`} />
+        <StatCard label="Orders" value={String(orderTotal)} hint={`${Number(stats.pending)} awaiting fulfillment`} />
         <StatCard label="Customers" value={String(Number(customerCount[0]?.v ?? 0))} hint="Registered accounts" />
         <StatCard label="Products" value={String(Number(productCount[0]?.v ?? 0))} hint="Active catalogue" />
       </div>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-3 xl:grid-cols-6">
-        <StatCard label="Today's sales" value={formatMoney(Number(todaySales[0]?.v ?? 0))} />
-        <StatCard label="Avg order value" value={formatMoney(Number(aov[0]?.v ?? 0))} />
-        <StatCard label="Processing" value={String(Number(processing[0]?.v ?? 0))} />
-        <StatCard label="Low stock" value={String(Number(lowStock[0]?.v ?? 0))} />
-        <StatCard label="Out of stock" value={String(Number(outOfStock[0]?.v ?? 0))} />
-        <StatCard label="Refunds" value={String(Number(refunded[0]?.v ?? 0))} />
+        <StatCard label="Today's sales" value={formatMoney(Number(stats.todaySales))} />
+        <StatCard label="Avg order value" value={formatMoney(Number(stats.aov))} />
+        <StatCard label="Processing" value={String(Number(stats.processing))} />
+        <StatCard label="Low stock" value={String(Number(vStats.lowStock))} />
+        <StatCard label="Out of stock" value={String(Number(vStats.outOfStock))} />
+        <StatCard label="Refunds" value={String(Number(stats.refunded))} />
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.5fr_1fr]">

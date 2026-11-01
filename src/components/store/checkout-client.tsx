@@ -414,7 +414,7 @@ export function CheckoutClient({
             {lines.map((l) => (
               <li key={l.id} className="flex gap-4 py-4">
                 <span className="relative size-16 shrink-0 bg-paper-warm">
-                  {l.imageUrl ? <Image src={l.imageUrl} alt={l.title} fill sizes="64px" className="object-cover" /> : null}
+                  {l.imageUrl ? <Image src={l.imageUrl} alt={l.title} fill sizes="64px" className="object-contain p-1" /> : null}
                   <span className="absolute -right-2 -top-2 grid size-5 place-items-center rounded-full bg-ink text-[0.6rem] font-semibold text-white">
                     {l.quantity}
                   </span>

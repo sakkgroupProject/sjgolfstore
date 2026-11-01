@@ -100,7 +100,7 @@ export default async function CustomOrderDetail({ params }: Params) {
               <Badge>{order.status}</Badge>
             </div>
             <p className="text-xs text-ink-soft">
-              This request was submitted on {formatDateTime(order.createdAt)}. Reply directly to the customer's email to proceed with pricing and proofs.
+              This request was submitted on {formatDateTime(order.createdAt)}. Reply directly to the customer&apos;s email to proceed with pricing and proofs.
             </p>
           </Panel>
         </div>

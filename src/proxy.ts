@@ -77,6 +77,10 @@ export default function proxy(request: NextRequest) {
 
   const needsAuth = PROTECTED.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   if (needsAuth && !hasSession && !PUBLIC_ACCOUNT.some((p) => pathname.startsWith(p))) {
+    // If requesting /admin itself, allow it through so AdminLayout can show the login form
+    if (pathname === "/admin") {
+      return applySecurityHeaders(NextResponse.next(), request);
+    }
     const url = request.nextUrl.clone();
     url.pathname = pathname.startsWith("/admin") ? "/admin" : "/account/login";
     url.search = pathname.startsWith("/account") ? `?next=${encodeURIComponent(pathname + search)}` : "";

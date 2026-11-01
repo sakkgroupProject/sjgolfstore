@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -39,9 +40,9 @@ export async function StaticPageView({ slug }: { slug: string }) {
         <div className="mt-12 border-t border-line pt-8 text-sm">
           <p className="text-ink-soft">
             Still stuck? Email{" "}
-            <a href="/contact" className="font-semibold text-forest underline decoration-line underline-offset-4">
+            <Link href="/contact" className="font-semibold text-forest underline decoration-line underline-offset-4">
               our support team
-            </a>{" "}
+            </Link>{" "}
             and we will help you find the right gear.
           </p>
         </div>

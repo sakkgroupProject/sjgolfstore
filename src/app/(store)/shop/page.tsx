@@ -16,7 +16,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
       eyebrow="The Full Catalogue"
       title="Shop All"
       description="Every product we stock, filterable by price, availability, brand, hand, flex and size."
-      heroImage="/images/1325706.jpg"
+      heroImage="/banner.avif"
       params={params}
     />
   );

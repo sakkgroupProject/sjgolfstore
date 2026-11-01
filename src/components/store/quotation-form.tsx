@@ -17,36 +17,20 @@ const PRODUCT_TYPES = [
 
 function QuotationFormInner() {
   const searchParams = useSearchParams();
+  const typeParam = searchParams.get("type");
+  const modelParam = searchParams.get("model");
+  const imageParam = searchParams.get("image");
+  const initialMatch = typeParam ? PRODUCT_TYPES.find((t) => t.id.toLowerCase() === typeParam.toLowerCase()) : null;
+
   const [state, action, pending] = useActionState(contactAction, null);
-  const [productType, setProductType] = useState(PRODUCT_TYPES[0].id);
-  const [quantity, setQuantity] = useState<number | "">(PRODUCT_TYPES[0].minQty);
-  const [model, setModel] = useState("");
+  const [productType, setProductType] = useState(initialMatch ? initialMatch.id : PRODUCT_TYPES[0].id);
+  const [quantity, setQuantity] = useState<number | "">(initialMatch ? initialMatch.minQty : PRODUCT_TYPES[0].minQty);
+  const [model, setModel] = useState(modelParam || "");
   const [color, setColor] = useState("");
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
-  const [productImageUrl, setProductImageUrl] = useState<string | null>(null);
-  const [isLocked, setIsLocked] = useState(false);
-
-  useEffect(() => {
-    const typeParam = searchParams.get("type");
-    const modelParam = searchParams.get("model");
-    const imageParam = searchParams.get("image");
-
-    if (typeParam) {
-      const match = PRODUCT_TYPES.find((t) => t.id.toLowerCase() === typeParam.toLowerCase());
-      if (match) {
-        setProductType(match.id);
-        setQuantity(match.minQty);
-        setIsLocked(true);
-      }
-    }
-    if (modelParam) {
-      setModel(modelParam);
-    }
-    if (imageParam) {
-      setProductImageUrl(imageParam);
-    }
-  }, [searchParams]);
+  const [productImageUrl, setProductImageUrl] = useState<string | null>(imageParam || null);
+  const [isLocked, setIsLocked] = useState(Boolean(initialMatch));
 
   const selectedType = PRODUCT_TYPES.find((t) => t.id === productType) || PRODUCT_TYPES[0];
 

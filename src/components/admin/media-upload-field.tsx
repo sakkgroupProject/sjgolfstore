@@ -43,8 +43,8 @@ export function MediaUploadField({
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {urls.map((url, index) => (
             <div key={`${url}-${index}`} className="relative overflow-hidden rounded-sm border border-[#e2e6e2] bg-[#f8faf8]">
-              <div className="relative aspect-[4/3] bg-[#eef1ee]">
-                <Image src={url} alt={`Uploaded media ${index + 1}`} fill sizes="(max-width: 768px) 100vw, 240px" className="object-cover" />
+              <div className="relative aspect-square bg-white">
+                <Image src={url} alt={`Uploaded media ${index + 1}`} fill sizes="(max-width: 768px) 100vw, 240px" className="object-contain p-2" />
               </div>
               <button
                 type="button"

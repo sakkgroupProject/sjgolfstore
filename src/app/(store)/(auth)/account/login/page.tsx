@@ -43,12 +43,6 @@ export default async function LoginPage({
         <LoginForm redirectTo={next} />
       </div>
 
-      <div className="mt-8 grid gap-2 border-t border-line pt-5 text-xs leading-relaxed text-ink-soft">
-        <p className="font-semibold text-ink">Demo credentials</p>
-        <p>Customer — john.smith@example.com · password123</p>
-        <p>Store admin — admin@sjgolfstore.com · admin123</p>
-      </div>
-
       <p className="mt-6 text-center text-xs text-ink-soft">
         Looking for the store admin?{" "}
         <Link href="/admin" className="underline decoration-line underline-offset-4">

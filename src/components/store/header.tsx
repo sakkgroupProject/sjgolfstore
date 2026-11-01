@@ -40,19 +40,29 @@ export function Header({
   const searchRef = useRef<HTMLInputElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    setMobileOpen(false);
+    setSearchOpen(false);
+    setProfileOpen(false);
+    setResults(null);
+  }
+
+  const [prevTerm, setPrevTerm] = useState(term);
+  if (prevTerm !== term) {
+    setPrevTerm(term);
+    if (!term.trim()) {
+      setResults(null);
+    }
+  }
+
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
-
-  useEffect(() => {
-    setMobileOpen(false);
-    setSearchOpen(false);
-    setProfileOpen(false);
-    setResults(null);
-  }, [pathname]);
 
   useEffect(() => {
     if (!profileOpen) return;
@@ -68,12 +78,10 @@ export function Header({
   }, [profileOpen]);
 
   useEffect(() => {
-    if (!term.trim()) {
-      setResults(null);
-      return;
-    }
-    setLoading(true);
+    if (!term.trim()) return;
+
     const id = setTimeout(async () => {
+      setLoading(true);
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`);
         setResults(await res.json());
@@ -274,7 +282,7 @@ export function Header({
                       <li key={p.slug}>
                         <Link href={`/products/${p.slug}`} className="flex items-center gap-3 p-2 transition hover:bg-paper">
                           <span className="relative size-11 shrink-0 bg-paper-warm">
-                            {p.imageUrl ? <Image src={p.imageUrl} alt={p.title} fill sizes="44px" className="object-cover" /> : null}
+                            {p.imageUrl ? <Image src={p.imageUrl} alt={p.title} fill sizes="44px" className="object-contain p-0.5" /> : null}
                           </span>
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-sm font-semibold">{p.title}</span>

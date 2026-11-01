@@ -70,7 +70,7 @@ export function CartClient({
             <li key={r.id} className="grid gap-4 py-6 lg:grid-cols-[1fr_8rem_7rem_5rem] lg:items-center">
               <div className="flex gap-4">
                 <Link href={`/products/${r.slug}`} className="relative size-24 shrink-0 bg-paper-warm">
-                  {r.imageUrl ? <Image src={r.imageUrl} alt={r.title} fill sizes="96px" className="object-cover" /> : null}
+                  {r.imageUrl ? <Image src={r.imageUrl} alt={r.title} fill sizes="96px" className="object-contain p-1" /> : null}
                 </Link>
                 <div className="min-w-0">
                   <Link href={`/products/${r.slug}`} className="text-sm font-semibold hover:text-forest">{r.title}</Link>

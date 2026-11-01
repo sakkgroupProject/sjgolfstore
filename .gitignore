@@ -30,3 +30,9 @@ pnpm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local media backups
+public/images_backup/
+
+# Local downloaded image folders
+downloaded_images/

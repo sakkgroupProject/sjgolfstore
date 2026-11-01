@@ -66,7 +66,9 @@ export default async function HomePage() {
           >
             SHOP NOW
           </Link>
-          <p className="mt-2 text-[0.65rem] text-ink md:mt-1 lg:mt-1.5 md:text-[0.5rem] lg:text-[0.55rem] 2xl:text-[0.65rem] text-white">HELP!® is a registered trademark</p>
+          <p className="mt-2 text-[0.65rem] text-black md:text-white md:mt-1 lg:mt-1.5 md:text-[0.5rem] lg:text-[0.55rem] 2xl:text-[0.65rem]">
+            HELP!® is a registered trademark
+          </p>
         </div>
       </section>
 
@@ -122,7 +124,7 @@ export default async function HomePage() {
               See all featured →
             </Link>
           </div>
-          <div className="mt-10 grid grid-cols-2 gap-x-5 gap-y-12 lg:grid-cols-4">
+          <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3 xl:grid-cols-4 lg:gap-y-12">
             {featured.items.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}
@@ -232,7 +234,7 @@ export default async function HomePage() {
               See all best sellers →
             </Link>
           </div>
-          <div className="mt-10 grid grid-cols-2 gap-x-5 gap-y-12 lg:grid-cols-4">
+          <div className="mt-10 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-2 sm:gap-x-6 lg:grid-cols-3 xl:grid-cols-4 lg:gap-y-12">
             {bestSellers.items.map((p) => (
               <ProductCard key={p.id} product={p} />
             ))}

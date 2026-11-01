@@ -150,7 +150,7 @@ export function CartProvider({
                         className="relative size-20 shrink-0 overflow-hidden bg-paper-warm"
                       >
                         {line.imageUrl ? (
-                          <Image src={line.imageUrl} alt={line.title} fill sizes="80px" className="object-cover" />
+                          <Image src={line.imageUrl} alt={line.title} fill sizes="80px" className="object-contain p-1" />
                         ) : null}
                       </Link>
                       <div className="min-w-0 flex-1">

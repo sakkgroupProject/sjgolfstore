@@ -61,7 +61,7 @@ export function ProductGallery({
     };
     window.addEventListener("variantImagesSelected", handleVariantImages as EventListener);
     return () => window.removeEventListener("variantImagesSelected", handleVariantImages as EventListener);
-  }, [images, title]);
+  }, [title, initialImages]);
 
   return (
     <div className="lg:flex lg:flex-row-reverse lg:gap-6">
