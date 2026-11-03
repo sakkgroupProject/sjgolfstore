@@ -8,6 +8,7 @@ export function MediaUploadField({
   name,
   initialUrls,
   multiple = false,
+  maxCount,
   folder = "/uploads",
   buttonLabel = "Upload image",
   onUrlsChange,
@@ -15,17 +16,24 @@ export function MediaUploadField({
   name: string;
   initialUrls?: string[];
   multiple?: boolean;
+  maxCount?: number;
   folder?: string;
   buttonLabel?: string;
   onUrlsChange?: (urls: string[]) => void;
 }) {
-  const [urls, setUrls] = useState<string[]>(() => (initialUrls ?? []).filter(Boolean));
+  const [urls, setUrls] = useState<string[]>(() => {
+    const list = (initialUrls ?? []).filter(Boolean);
+    return maxCount !== undefined ? list.slice(0, maxCount) : list;
+  });
 
   const value = useMemo(() => urls.join("\n"), [urls]);
 
   const handleUploaded = (newUrls: string[]) => {
     const merged = multiple ? [...urls, ...newUrls] : newUrls;
-    const nextUrls = Array.from(new Set(merged.filter(Boolean)));
+    let nextUrls = Array.from(new Set(merged.filter(Boolean)));
+    if (maxCount !== undefined) {
+      nextUrls = nextUrls.slice(0, maxCount);
+    }
     setUrls(nextUrls);
     onUrlsChange?.(nextUrls);
   };
@@ -36,9 +44,11 @@ export function MediaUploadField({
     onUrlsChange?.(nextUrls);
   };
 
+  const canUploadMore = maxCount === undefined || urls.length < maxCount;
+
   return (
     <div>
-      <input type={multiple ? "hidden" : "hidden"} name={name} value={value} readOnly />
+      <input type="hidden" name={name} value={value} readOnly />
       {urls.length ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {urls.map((url, index) => (
@@ -62,14 +72,20 @@ export function MediaUploadField({
         </div>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        <ImageKitUploadButton
-          targetName={name}
-          multiple={multiple}
-          buttonLabel={buttonLabel}
-          folder={folder}
-          onUrlsUploaded={handleUploaded}
-        />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {canUploadMore ? (
+          <ImageKitUploadButton
+            targetName={name}
+            multiple={multiple}
+            buttonLabel={maxCount ? `${buttonLabel} (${urls.length}/${maxCount})` : buttonLabel}
+            folder={folder}
+            onUrlsUploaded={handleUploaded}
+          />
+        ) : (
+          <span className="text-xs text-ink-soft bg-black/5 px-2.5 py-1.5 rounded-sm">
+            Maximum {maxCount} images reached (remove an image to replace).
+          </span>
+        )}
       </div>
     </div>
   );

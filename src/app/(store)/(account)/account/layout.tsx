@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getCurrentUser, listSessions } from "@/lib/auth";
+import { cookies } from "next/headers";
+import { getCurrentUser, listSessions, SESSION_COOKIE } from "@/lib/auth";
 import { logoutAction } from "@/app/actions/auth";
 
 const NAV = [
@@ -14,7 +15,11 @@ const NAV = [
 
 export default async function AccountLayout({ children }: { children: ReactNode }) {
   const user = await getCurrentUser();
-  if (!user) redirect("/account/login");
+  if (!user) {
+    const cookieStore = await cookies();
+    cookieStore.delete(SESSION_COOKIE);
+    redirect("/account/login");
+  }
 
   const activeSessions = await listSessions(user.id);
 

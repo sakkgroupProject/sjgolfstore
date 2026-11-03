@@ -59,11 +59,12 @@ export async function saveProductAction(formData: FormData) {
     : undefined;
   const generatedSequence = existing ? 0 : await nextProductSequence();
 
-  const images = String(formData.get("images") ?? "")
+  const rawImageUrls = String(formData.get("images") ?? "")
     .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean)
-    .map((url, i) => ({ url, alt: `${title} — view ${i + 1}` }) as ProductImage);
+    .filter(Boolean);
+  const uniqueUrls = Array.from(new Set(rawImageUrls));
+  const images = uniqueUrls.map((url, i) => ({ url, alt: `${title} — view ${i + 1}` }) as ProductImage);
 
   const tags = String(formData.get("tags") ?? "")
     .split(",")
@@ -143,21 +144,12 @@ export async function saveProductAction(formData: FormData) {
       combos.map((combo, vi) => {
         const variantTitle = Object.values(combo).join(" / ") || "Standard";
         
-        // Use the explicitly assigned image URL from the form (if any)
-        let finalImageUrl = variantImageUrls[vi];
-        
-        // If they didn't upload a specific image, try to preserve the old variant's image
-        if (!finalImageUrl) {
-          const oldVariant = existingVariants.find(v => v.title === variantTitle);
-          finalImageUrl = oldVariant?.imageUrl || "";
-        }
+        const rawVImages = variantImageUrls[vi] ? variantImageUrls[vi].split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
+        const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
 
-        // If STILL no image, fallback to the first image of the product
-        if (!finalImageUrl) {
-          finalImageUrl = images[0]?.url ?? "";
-        }
-
-        const vImages = variantImageUrls[vi] ? variantImageUrls[vi].split(/\r?\n/).filter(Boolean) : [];
+        const defaultImages = images.slice(0, 2).map((img) => img.url);
+        const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : defaultImages;
+        const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
 
         return {
           productId,
@@ -169,8 +161,8 @@ export async function saveProductAction(formData: FormData) {
           options: combo,
           inventoryQty: Number(variantStock[vi] ?? 0) || 0,
           weightGrams: payload.weightGrams,
-          imageUrl: vImages[0] || finalImageUrl,
-          variantImages: vImages,
+          imageUrl: finalImageUrl,
+          variantImages: finalVariantImages,
           position: vi,
         };
       }),
@@ -180,7 +172,12 @@ export async function saveProductAction(formData: FormData) {
     const variantPrices = formData.getAll("variantPrice").map(String);
     const variantStock = formData.getAll("variantStock").map(String);
     const variantImageUrls = formData.getAll("variantImageUrl").map(String);
-    const vImages = variantImageUrls[0] ? variantImageUrls[0].split(/\r?\n/).filter(Boolean) : [];
+    const rawVImages = variantImageUrls[0] ? variantImageUrls[0].split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
+    const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
+    const defaultImages = images.slice(0, 2).map((img) => img.url);
+        const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : defaultImages;
+    const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
+
     await db.insert(variants).values({
       productId,
       title: "Standard",
@@ -191,14 +188,15 @@ export async function saveProductAction(formData: FormData) {
       options: {},
       inventoryQty: Number(variantStock[0] ?? 10) || 0,
       weightGrams: payload.weightGrams,
-      imageUrl: vImages[0] || images[0]?.url || "",
-      variantImages: vImages,
+      imageUrl: finalImageUrl,
+      variantImages: finalVariantImages,
       position: 0,
     });
   }
 
   await log("admin", id ? "Updated Product" : "Created Product", title, `Price: $${(payload.priceCents / 100).toFixed(2)}`);
   revalidatePath("/admin/products");
+  revalidatePath(`/products/${payload.slug}`);
   revalidatePath("/", "layout");
   redirect(`/admin/products/${productId}`);
 }

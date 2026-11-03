@@ -33,7 +33,7 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             className="object-contain scale-[1.08] transition-transform duration-[700ms] ease-out group-hover:scale-[1.15]"
           />
         ) : null}
-        {product.hoverImageUrl ? (
+        {product.hoverImageUrl && product.hoverImageUrl !== product.imageUrl ? (
           <Image
             src={product.hoverImageUrl}
             alt=""

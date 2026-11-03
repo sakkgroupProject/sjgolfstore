@@ -9,7 +9,7 @@ import { ImageKitUploadButton } from "./imagekit-upload";
 import { Field } from "./ui";
 
 type Category = { id: number; name: string };
-type VariantRow = { title: string; sku: string; price: string; stock: number; imageUrl?: string; options?: Record<string, string> };
+type VariantRow = { title: string; sku: string; price: string; stock: number; imageUrl?: string; variantImages?: string[]; options?: Record<string, string> };
 
 export type ProductFormValues = {
   id?: number;
@@ -229,7 +229,12 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
                     {combos.map((combo, i) => {
                       const variantKey = JSON.stringify(combo);
                       const savedVariant = values.variants.find((variant) => matchesVariantOptions(variant, combo));
-                      const imageUrl = variantEdits[variantKey]?.imageUrl || savedVariant?.imageUrl || primaryProductImage;
+                      const savedImages = savedVariant?.variantImages && savedVariant.variantImages.length
+                        ? Array.from(new Set(savedVariant.variantImages)).slice(0, 2).join("\n")
+                        : (savedVariant?.imageUrl || "");
+                      const currentImageUrl = variantEdits[variantKey]?.imageUrl !== undefined
+                        ? variantEdits[variantKey].imageUrl
+                        : savedImages;
                       return (
                       <tr key={variantKey}>
                         <td className="py-2 pr-3 font-medium">{Object.values(combo).join(" / ") || "Default"}</td>
@@ -237,12 +242,17 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
                           <div className="flex gap-2 items-center">
                             <div className="min-w-[12rem]">
                               <MediaUploadField
+                                key={`${variantKey}_${currentImageUrl}`}
                                 name="variantImageUrl"
-                                initialUrls={(imageUrl || "").split(/\r?\n/).filter(Boolean)}
+                                initialUrls={Array.from(new Set((currentImageUrl || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean))).slice(0, 2)}
                                 multiple
+                                maxCount={2}
                                 folder="/products"
-                                buttonLabel="Add images"
-                                onUrlsChange={(urls) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], imageUrl: urls.join("\n") } }))}
+                                buttonLabel="Add image"
+                                onUrlsChange={(urls) => {
+                                  const limited = Array.from(new Set(urls.map(s => s.trim()).filter(Boolean))).slice(0, 2);
+                                  setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], imageUrl: limited.join("\n") } }));
+                                }}
                               />
                             </div>
                           </div>

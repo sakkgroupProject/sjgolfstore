@@ -36,7 +36,19 @@ export function ProductGallery({
   const [active, setActive] = useState(0);
   const [zoom, setZoom] = useState(false);
   const trackRef = useRef<HTMLDivElement>(null);
-  const [images, setImages] = useState(initialImages);
+
+  // Deduplicate initialImages by url so no image ever appears twice
+  const uniqueInitialImages = useMemo(() => {
+    const seen = new Set<string>();
+    return (initialImages ?? []).filter((img) => {
+      const url = img?.url?.trim();
+      if (!url || seen.has(url)) return false;
+      seen.add(url);
+      return true;
+    });
+  }, [initialImages]);
+
+  const [images, setImages] = useState<GalleryImage[]>(uniqueInitialImages);
 
   const scrollTo = (i: number) => {
     setActive(i);
@@ -45,61 +57,99 @@ export function ProductGallery({
   };
 
   useEffect(() => {
+    setImages(uniqueInitialImages);
+    setActive(0);
+  }, [uniqueInitialImages]);
+
+  useEffect(() => {
     const handleVariantImages = (e: CustomEvent<string[]>) => {
-      const urls = e.detail;
-      if (!urls || urls.length === 0) {
-        setImages(initialImages);
+      const rawUrls = e.detail;
+      if (!rawUrls || rawUrls.length === 0) {
+        setImages(uniqueInitialImages);
+        setActive(0);
         return;
       }
 
-      const newImages = urls.map(url => {
-        const existing = initialImages.find(img => img.url === url);
+      // Deduplicate URLs so the exact same image is NEVER shown 2 times
+      const seen = new Set<string>();
+      const uniqueUrls: string[] = [];
+      for (const u of rawUrls) {
+        const trimmed = (u || "").trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          uniqueUrls.push(trimmed);
+        }
+      }
+
+      // If variant images match or use the default image, retain uniqueInitialImages (Index image + Hover image)
+      const isDefault = uniqueUrls.length === 0 ||
+        (uniqueUrls.length === 1 && uniqueInitialImages.some((img) => img.url === uniqueUrls[0])) ||
+        (uniqueUrls.length === uniqueInitialImages.length && uniqueUrls.every((u, idx) => u === uniqueInitialImages[idx]?.url));
+
+      if (isDefault) {
+        setImages(uniqueInitialImages);
+        setActive(0);
+        return;
+      }
+
+      // Distinct color variant: show that color's custom images (max 2)
+      const limitedUrls = uniqueUrls.slice(0, 2);
+      const newImages = limitedUrls.map((url) => {
+        const existing = uniqueInitialImages.find((img) => img.url === url);
         return existing || { url, alt: title };
       });
+
       setImages(newImages);
+      setActive(0);
       scrollTo(0);
     };
     window.addEventListener("variantImagesSelected", handleVariantImages as EventListener);
     return () => window.removeEventListener("variantImagesSelected", handleVariantImages as EventListener);
-  }, [title, initialImages]);
+  }, [title, uniqueInitialImages]);
+
+  const currentImage = images[active] ?? images[0];
 
   return (
-    <div className="lg:flex lg:flex-row-reverse lg:gap-6">
+    <div className={`lg:flex ${images.length > 1 ? "lg:flex-row-reverse lg:gap-6" : ""}`}>
       <div
         className="relative aspect-square w-full overflow-hidden bg-white lg:flex-1"
         onMouseEnter={() => setZoom(true)}
         onMouseLeave={() => setZoom(false)}
       >
-        {images[active] ? (
+        {currentImage ? (
           <Image
-            src={images[active].url}
-            alt={images[active].alt}
+            src={currentImage.url}
+            alt={currentImage.alt}
             fill
             priority
             sizes="(max-width: 1024px) 100vw, 55vw"
             className={`object-contain p-4 transition-transform duration-700 ${zoom ? "scale-[1.15]" : "scale-100"}`}
           />
         ) : null}
-        <span className="absolute right-4 top-4 bg-white/85 px-2.5 py-1 text-[0.6rem] uppercase tracking-[0.16em] text-ink-soft">
-          {active + 1} / {images.length}
-        </span>
+        {images.length > 1 ? (
+          <span className="absolute right-4 top-4 bg-white/85 px-2.5 py-1 text-[0.6rem] uppercase tracking-[0.16em] text-ink-soft">
+            {active + 1} / {images.length}
+          </span>
+        ) : null}
       </div>
 
-      <div className="mt-3 lg:mt-0 lg:w-24 lg:shrink-0">
-        <div ref={trackRef} className="hide-scrollbar flex snap-x gap-3 overflow-x-auto lg:flex-col lg:max-h-[528px] lg:overflow-y-auto">
-          {images.map((img, i) => (
-            <button
-              key={img.url + i}
-              onClick={() => scrollTo(i)}
-              className={`relative aspect-square w-20 shrink-0 snap-center overflow-hidden border transition lg:w-full ${i === active ? "border-forest" : "border-line hover:border-ink"
-                }`}
-              aria-label={`View image ${i + 1}`}
-            >
-              <Image src={img.url} alt="" fill sizes="96px" className="object-contain p-1" />
-            </button>
-          ))}
+      {images.length > 1 ? (
+        <div className="mt-3 lg:mt-0 lg:w-24 lg:shrink-0">
+          <div ref={trackRef} className="hide-scrollbar flex snap-x gap-3 overflow-x-auto lg:flex-col lg:max-h-[528px] lg:overflow-y-auto">
+            {images.map((img, i) => (
+              <button
+                key={img.url + i}
+                onClick={() => scrollTo(i)}
+                className={`relative aspect-square w-20 shrink-0 snap-center overflow-hidden border transition lg:w-full ${i === active ? "border-forest" : "border-line hover:border-ink"
+                  }`}
+                aria-label={`View image ${i + 1}`}
+              >
+                <Image src={img.url} alt="" fill sizes="96px" className="object-contain p-1" />
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }
@@ -147,12 +197,51 @@ export function ProductPurchase({
   const inStock = variant ? variant.inventoryQty > 0 : variants.some((v) => v.inventoryQty > 0);
   const maxQty = variant?.inventoryQty ?? 10;
 
+  const isInitialMount = useRef(true);
+
   useEffect(() => {
-    if (variant) {
-      const images = (variant.variantImages?.length ? variant.variantImages : [variant.imageUrl]).filter(Boolean);
-      window.dispatchEvent(new CustomEvent("variantImagesSelected", { detail: images }));
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      return;
     }
-  }, [selected, variant]);
+    if (variant) {
+      // Check if product actually has color options
+      const hasColorOptions = variants.some((v) =>
+        Object.entries(v.options ?? {}).some(([k]) => /colou?r/i.test(k))
+      );
+
+      // Products without color options always retain the product's full indexing gallery
+      if (!hasColorOptions) {
+        window.dispatchEvent(new CustomEvent("variantImagesSelected", { detail: [] }));
+        return;
+      }
+      let rawImages = (variant.variantImages?.length ? variant.variantImages : [variant.imageUrl]).filter(Boolean);
+      if (!rawImages.length) {
+        const colorEntry = Object.entries(variant.options ?? {}).find(([k]) => /colou?r/i.test(k));
+        if (colorEntry) {
+          const match = variants.find((v) =>
+            Object.entries(v.options ?? {}).some(([k, val]) => /colou?r/i.test(k) && val === colorEntry[1]) &&
+            v.variantImages?.length
+          );
+          if (match?.variantImages?.length) {
+            rawImages = match.variantImages;
+          }
+        }
+      }
+
+      const seen = new Set<string>();
+      const uniqueImages: string[] = [];
+      for (const u of rawImages) {
+        const trimmed = (u || "").trim();
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed);
+          uniqueImages.push(trimmed);
+        }
+      }
+
+      window.dispatchEvent(new CustomEvent("variantImagesSelected", { detail: uniqueImages.slice(0, 2) }));
+    }
+  }, [selected, variant, variants]);
 
   const select = (name: string, value: string) => {
     const candidates = variants.filter((candidate) => candidate.options[name] === value);

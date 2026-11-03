@@ -87,6 +87,39 @@ export default async function ProductPage({ params }: Params) {
     ],
   };
 
+  // Product level indexing images (Image 1 is card main, Image 2 is card hover)
+  const productImages = (product.images ?? [])
+    .map((img, i) => ({
+      url: (img.url || "").trim(),
+      alt: img.alt || `${product.title} — view ${i + 1}`,
+    }))
+    .filter((img) => Boolean(img.url));
+
+  // Deduplicate product images by URL
+  const seenProdUrls = new Set<string>();
+  const uniqueProductImages = productImages.filter((img) => {
+    if (seenProdUrls.has(img.url)) return false;
+    seenProdUrls.add(img.url);
+    return true;
+  });
+
+  const firstAvailable = variants.find((v) => v.inventoryQty > 0) ?? variants[0];
+
+  // Permanent rule: The details page gallery initially displays the exact indexing images
+  // from the product card (Image 1 = Main, Image 2 = Hover) so any product saved or edited
+  // in the admin panel by the client permanently shows its indexing images without database scripts.
+  let initialGalleryImages: { url: string; alt: string }[] = [];
+  if (uniqueProductImages.length > 0) {
+    initialGalleryImages = uniqueProductImages.slice(0, 2);
+  } else if (firstAvailable?.variantImages && firstAvailable.variantImages.length > 0) {
+    initialGalleryImages = firstAvailable.variantImages.slice(0, 2).map((url, i) => ({
+      url,
+      alt: `${product.title} — view ${i + 1}`,
+    }));
+  } else if (firstAvailable?.imageUrl) {
+    initialGalleryImages = [{ url: firstAvailable.imageUrl.trim(), alt: product.title }];
+  }
+
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
@@ -110,7 +143,7 @@ export default async function ProductPage({ params }: Params) {
 
       <div className="wrap grid gap-10 pb-20 pt-8 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
         <div>
-          <ProductGallery images={product.images ?? []} videoUrl={product.videoUrl || ((product.slug.toLowerCase().includes("kick-back") || product.title.toLowerCase().includes("kickback") || product.title.toLowerCase().includes("kick back")) ? "/pasadagolfkickback.mp4" : undefined)} title={product.title} />
+          <ProductGallery images={initialGalleryImages} videoUrl={product.videoUrl || ((product.slug.toLowerCase().includes("kick-back") || product.title.toLowerCase().includes("kickback") || product.title.toLowerCase().includes("kick back")) ? "/pasadagolfkickback.mp4" : undefined)} title={product.title} />
           
           {(product.videoUrl || product.slug.toLowerCase().includes("kick-back") || product.title.toLowerCase().includes("kickback") || product.title.toLowerCase().includes("kick back")) ? (
             <div className="mt-8 relative aspect-video w-full overflow-hidden rounded-sm bg-black/5">
@@ -146,7 +179,7 @@ export default async function ProductPage({ params }: Params) {
                 options: normalizeVariantOptions(v.options, v.title, optionDefinitions),
                 inventoryQty: v.inventoryQty,
                 imageUrl: v.imageUrl,
-                variantImages: v.variantImages,
+                variantImages: v.variantImages ?? [],
               }))}
               basePriceCents={product.priceCents}
               baseCompareAtCents={product.compareAtCents}
