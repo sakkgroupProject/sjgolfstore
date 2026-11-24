@@ -6,6 +6,7 @@ import { contentBlocks } from "@/db/schema";
 import { getCategories, listProducts } from "@/lib/catalog";
 import { ProductCard } from "@/components/store/product-card";
 import { NewsletterForm } from "@/components/store/newsletter-form";
+import { FloatingVideoWidget } from "@/components/store/floating-video";
 
 export default async function HomePage() {
   const [blocks, categories, featured, bestSellers] = await Promise.all([
@@ -241,6 +242,9 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* Floating Bottom-Right Video Widget */}
+      <FloatingVideoWidget src="/pasadagolfkickback.mp4" />
     </>
   );
 }
