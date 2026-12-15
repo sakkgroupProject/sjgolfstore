@@ -21,6 +21,11 @@ export default async function AdminInventory({
   if (filter === "out") conditions.push(eq(variants.inventoryQty, 0));
   if (filter === "in") conditions.push(sql`${variants.inventoryQty} > 5`);
 
+  const categoryId = category ? Number(category) : NaN;
+  if (Number.isInteger(categoryId) && categoryId > 0) {
+    conditions.push(eq(products.categoryId, categoryId));
+  }
+
   const rows = await db
     .select({
       variant: variants,
@@ -32,9 +37,9 @@ export default async function AdminInventory({
     .leftJoin(categories, eq(categories.id, products.categoryId))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(variants.inventoryQty)
-    .limit(60);
+    .limit(100);
 
-  const [stats, history] = await Promise.all([
+  const [stats, history, cats] = await Promise.all([
     db
       .select({
         total: sql<number>`count(*)::int`,
@@ -44,9 +49,16 @@ export default async function AdminInventory({
       })
       .from(variants),
     db.select().from(inventoryHistory).orderBy(desc(inventoryHistory.id)).limit(12),
+    db.select().from(categories).orderBy(categories.sortOrder),
   ]);
 
-  const cats = await db.select().from(categories).orderBy(categories.sortOrder);
+  const tabHref = (nextFilter: string) => {
+    const sp = new URLSearchParams();
+    if (nextFilter) sp.set("filter", nextFilter);
+    if (Number.isInteger(categoryId) && categoryId > 0) sp.set("category", String(categoryId));
+    const qs = sp.toString();
+    return qs ? `/admin/inventory?${qs}` : "/admin/inventory";
+  };
 
   return (
     <div>
@@ -55,6 +67,7 @@ export default async function AdminInventory({
         subtitle="Stock levels by variant, with a full adjustment audit trail"
         actions={
           <form className="flex gap-2" action="/admin/inventory">
+            {filter ? <input type="hidden" name="filter" value={filter} /> : null}
             <select name="category" defaultValue={category ?? ""} className="field py-2 text-sm">
               <option value="">All collections</option>
               {cats.map((c) => (
@@ -82,7 +95,7 @@ export default async function AdminInventory({
         ].map((t) => (
           <Link
             key={t.key}
-            href={t.key ? `/admin/inventory?filter=${t.key}` : "/admin/inventory"}
+            href={tabHref(t.key)}
             className={`rounded-sm border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.1em] transition ${
               (filter ?? "") === t.key ? "border-forest bg-forest text-white" : "border-[#e2e6e2] bg-white text-ink-soft hover:border-ink"
             }`}
@@ -112,7 +125,7 @@ export default async function AdminInventory({
                   <form action={adjustInventoryAction} className="flex items-center gap-1.5">
                     <input type="hidden" name="variantId" value={variant.id} />
                     <input type="hidden" name="reason" value="Manual count" />
-                    <input name="delta" defaultValue="10" className="field w-16 py-1.5 text-xs" />
+                    <input name="delta" type="number" defaultValue="10" className="field w-16 py-1.5 text-xs" />
                     <button className="btn btn-light px-2.5 py-1.5 text-[0.65rem]">Adjust</button>
                   </form>
                 </td>
@@ -126,12 +139,12 @@ export default async function AdminInventory({
             <form action={adjustInventoryAction} className="grid gap-4">
               <label className="block">
                 <span className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">Variant ID</span>
-                <input name="variantId" placeholder="e.g. 12" required className="field" />
+                <input name="variantId" type="number" min={1} placeholder="e.g. 12" required className="field" />
               </label>
               <div className="grid grid-cols-2 gap-4">
                 <label className="block">
                   <span className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">Adjustment</span>
-                  <input name="delta" defaultValue="10" className="field" />
+                  <input name="delta" type="number" defaultValue="10" className="field" />
                 </label>
                 <label className="block">
                   <span className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">Reason</span>

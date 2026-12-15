@@ -1,5 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { passwordResetTokens } from "@/db/schema";
+import { hashToken } from "@/lib/auth";
 import { ResetPasswordForm } from "@/components/store/auth-forms";
 
 export const metadata: Metadata = {
@@ -14,11 +18,27 @@ export default async function ResetPasswordPage({
 }) {
   const { token } = await searchParams;
 
-  if (!token) {
+  let isValid = false;
+  if (token && token.length >= 10 && token.length <= 200) {
+    const rows = await db
+      .select({ id: passwordResetTokens.id })
+      .from(passwordResetTokens)
+      .where(
+        and(
+          eq(passwordResetTokens.tokenHash, hashToken(token)),
+          isNull(passwordResetTokens.usedAt),
+          gt(passwordResetTokens.expiresAt, new Date()),
+        ),
+      )
+      .limit(1);
+    isValid = Boolean(rows[0]);
+  }
+
+  if (!token || !isValid) {
     return (
       <div className="wrap max-w-md py-20">
         <p className="eyebrow">Account Security</p>
-        <h1 className="mt-3 text-3xl">This reset link is incomplete</h1>
+        <h1 className="mt-3 text-3xl">This reset link is invalid or expired</h1>
         <p className="mt-3 text-sm text-ink-soft">Request a fresh link and try again.</p>
         <Link href="/account/forgot-password" className="btn btn-primary mt-6">
           Request new link

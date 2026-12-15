@@ -6,9 +6,12 @@ export function ProductVideo({ src }: { src: string }) {
       src={src}
       autoPlay
       muted
+      loop
       controls
       playsInline
-      className="w-full h-full object-cover"
+      preload="metadata"
+      aria-label="Product demonstration video"
+      className="h-full w-full rounded-sm object-cover"
     />
   );
 }

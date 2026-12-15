@@ -2,9 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { logoutAction } from "@/app/actions/auth";
+import { formatMoney } from "@/lib/format";
 import { useCartDrawer } from "./cart-provider";
 
 type NavCategory = { slug: string; name: string; tagline: string };
@@ -13,7 +14,7 @@ type Suggestion = {
   categories: { slug: string; name: string }[];
 };
 
-const PRIMARY = ["caps", "bucket-hats", "head-covers", "putter-covers", "iron-covers", "golf-balls", "kick-back"];
+const PREFERRED_SLUGS = ["caps", "bucket-hats", "head-covers", "putter-covers", "iron-covers", "golf-balls", "kick-back"];
 
 export function Header({
   categories,
@@ -21,12 +22,16 @@ export function Header({
   isLoggedIn,
   isAdmin,
   firstName,
+  storePhone = "(407) 555-0100",
+  freeShippingThresholdCents = 10000,
 }: {
   categories: NavCategory[];
   cartCount: number;
   isLoggedIn: boolean;
   isAdmin: boolean;
   firstName: string;
+  storePhone?: string;
+  freeShippingThresholdCents?: number;
 }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -78,20 +83,32 @@ export function Header({
   }, [profileOpen]);
 
   useEffect(() => {
-    if (!term.trim()) return;
+    const trimmed = term.trim();
+    if (!trimmed) return;
 
+    const controller = new AbortController();
     const id = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`);
-        setResults(await res.json());
-      } catch {
-        setResults(null);
+        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as Suggestion;
+        setResults(data);
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name !== "AbortError") {
+          setResults(null);
+        }
       } finally {
         setLoading(false);
       }
     }, 220);
-    return () => clearTimeout(id);
+
+    return () => {
+      clearTimeout(id);
+      controller.abort();
+    };
   }, [term]);
 
   useEffect(() => {
@@ -101,13 +118,20 @@ export function Header({
     };
   }, [mobileOpen]);
 
-  const navItems = PRIMARY.map((slug) => categories.find((c) => c.slug === slug)).filter(Boolean) as NavCategory[];
+  // Prioritize preferred custom slugs if present, otherwise include active categories up to 7 items
+  const navItems = useMemo(() => {
+    const preferred = PREFERRED_SLUGS.map((slug) => categories.find((c) => c.slug === slug)).filter(
+      Boolean,
+    ) as NavCategory[];
+    const remaining = categories.filter((c) => !PREFERRED_SLUGS.includes(c.slug));
+    return [...preferred, ...remaining].slice(0, 7);
+  }, [categories]);
 
   return (
     <>
       <div className="hidden bg-forest text-white md:block">
         <div className="wrap flex h-9 items-center justify-between text-[0.7rem] tracking-[0.14em] uppercase">
-          <p>Free U.S. shipping over $100 · 30-day returns</p>
+          <p>Free U.S. shipping over {formatMoney(freeShippingThresholdCents)} · 30-day returns</p>
           <div className="flex items-center gap-6">
             <Link href="/track-order" className="hover:text-sand">
               Track Order
@@ -115,7 +139,7 @@ export function Header({
             <Link href="/contact" className="hover:text-sand">
               Contact
             </Link>
-            <span className="text-white/60">Call (786) 600-5554</span>
+            <span className="text-white/60">Call {storePhone}</span>
           </div>
         </div>
       </div>
@@ -127,6 +151,7 @@ export function Header({
       >
         <div className="wrap flex h-16 items-center gap-4 md:h-20">
           <button
+            type="button"
             className="grid size-9 place-items-center lg:hidden"
             aria-label="Open menu"
             onClick={() => setMobileOpen(true)}
@@ -145,20 +170,27 @@ export function Header({
             </span>
           </Link>
 
-          <nav className="ml-4 hidden items-center gap-7 lg:flex">
+          <nav className="ml-4 hidden items-center gap-6 lg:flex">
+            <Link
+              href="/shop"
+              className="py-2 text-[0.8rem] font-medium uppercase tracking-[0.12em] transition hover:text-forest whitespace-nowrap"
+            >
+              Shop
+            </Link>
             {navItems.map((c) => (
               <Link
                 key={c.slug}
                 href={`/${c.slug}`}
                 className="py-2 text-[0.8rem] font-medium uppercase tracking-[0.12em] transition hover:text-forest whitespace-nowrap"
               >
-                {c.slug === "golf-balls-12pack" ? "Golf Balls" : c.name.replace(/^Golf /, "")}
+                {c.name.replace(/^Golf /, "")}
               </Link>
             ))}
           </nav>
 
           <div className="ml-auto flex items-center gap-1 md:gap-2">
             <button
+              type="button"
               className="hidden items-center gap-2 border border-line px-3 py-2 text-sm text-ink-soft transition hover:border-ink md:flex lg:w-56"
               onClick={() => {
                 setSearchOpen((s) => !s);
@@ -166,9 +198,9 @@ export function Header({
               }}
             >
               <SearchIcon />
-              <span className="truncate text-[0.8rem]">Search golf clubs, balls…</span>
+              <span className="truncate text-[0.8rem]">Search golf gear…</span>
             </button>
-            <button className="grid size-9 place-items-center md:hidden" aria-label="Search" onClick={() => setSearchOpen((s) => !s)}>
+            <button type="button" className="grid size-9 place-items-center md:hidden" aria-label="Search" onClick={() => setSearchOpen((s) => !s)}>
               <SearchIcon />
             </button>
 
@@ -230,14 +262,15 @@ export function Header({
             )}
 
             <button
+              type="button"
               onClick={() => openCart()}
               className="relative grid size-9 place-items-center transition hover:text-forest"
               aria-label="Open cart"
             >
               <CartIcon />
               {cartCount > 0 ? (
-                <span className="absolute -right-0.5 top-0 grid size-4 place-items-center rounded-full bg-forest text-[0.6rem] font-semibold text-white">
-                  {cartCount}
+                <span className="absolute -right-1 top-0 grid h-4 min-w-4 place-items-center rounded-full bg-forest px-1 text-[0.6rem] font-semibold text-white">
+                  {cartCount > 99 ? "99+" : cartCount}
                 </span>
               ) : null}
             </button>
@@ -288,7 +321,7 @@ export function Header({
                             <span className="block truncate text-sm font-semibold">{p.title}</span>
                             <span className="block text-xs text-ink-soft">{p.brand}</span>
                           </span>
-                          <span className="text-sm font-semibold">${(p.priceCents / 100).toFixed(2)}</span>
+                          <span className="text-sm font-semibold">{formatMoney(p.priceCents)}</span>
                         </Link>
                       </li>
                     ))}
@@ -320,13 +353,19 @@ export function Header({
                 <span className="block text-[0.85rem] font-bold uppercase tracking-[0.2em] text-forest">SJ Golf</span>
               </span>
             </div>
-            <button onClick={() => setMobileOpen(false)} aria-label="Close menu" className="text-xl">
+            <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="text-xl">
               <CloseIcon />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto px-5 py-6">
             <p className="eyebrow mb-3">Shop</p>
             <ul className="divide-y divide-line border-y border-line">
+              <li>
+                <Link href="/shop" className="flex items-center justify-between py-3.5">
+                  <span className="text-lg font-medium">Shop All Equipment</span>
+                  <span className="text-xs text-moss">Full catalog</span>
+                </Link>
+              </li>
               {categories.map((c) => (
                 <li key={c.slug}>
                   <Link href={`/${c.slug}`} className="flex items-center justify-between py-3.5">
@@ -336,17 +375,30 @@ export function Header({
                 </li>
               ))}
             </ul>
-            <p className="eyebrow mb-3 mt-8">Help</p>
+            <p className="eyebrow mb-3 mt-8">Account &amp; Help</p>
             <ul className="space-y-3 text-sm">
               <li><Link href="/track-order">Track Order</Link></li>
               <li><Link href="/contact">Contact</Link></li>
               <li><Link href="/faq">FAQ</Link></li>
-              <li><Link href={isLoggedIn ? (isAdmin ? "/admin" : "/account") : "/account/login"}>{isLoggedIn ? "My Account" : "Sign In / Register"}</Link></li>
               <li><Link href="/cart">Cart</Link></li>
+              {isLoggedIn ? (
+                <>
+                  <li><Link href={isAdmin ? "/admin" : "/account"}>My Account</Link></li>
+                  <li><Link href="/account/orders">My Orders</Link></li>
+                  <li><Link href="/account/profile">Profile</Link></li>
+                  <li>
+                    <form action={logoutAction}>
+                      <button type="submit" className="font-medium text-red-600">Log out</button>
+                    </form>
+                  </li>
+                </>
+              ) : (
+                <li><Link href="/account/login">Sign In / Register</Link></li>
+              )}
             </ul>
           </div>
           <div className="border-t border-line px-5 py-4 text-xs text-ink-soft">
-            Free U.S. shipping over $100 · 30-day returns
+            Free U.S. shipping over {formatMoney(freeShippingThresholdCents)} · 30-day returns
           </div>
         </div>
       ) : null}

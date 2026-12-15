@@ -4,7 +4,17 @@ import { NewsletterForm } from "./newsletter-form";
 
 type Cat = { slug: string; name: string };
 
-export function Footer({ categories }: { categories: Cat[] }) {
+export function Footer({
+  categories,
+  storeEmail = "support@sjgolfstore.com",
+  storePhone = "(407) 555-0100",
+  storeAddress = "Orlando, Florida",
+}: {
+  categories: Cat[];
+  storeEmail?: string;
+  storePhone?: string;
+  storeAddress?: string;
+}) {
   return (
     <footer className="border-t border-line bg-forest text-white">
       <div className="wrap grid gap-12 py-14 md:grid-cols-3 lg:grid-cols-5 lg:py-16">
@@ -13,7 +23,7 @@ export function Footer({ categories }: { categories: Cat[] }) {
             <Image src="/sjgolfstore-logo.png" alt="SJ Golf Logo" width={40} height={40} className="h-10 w-auto object-contain brightness-0 invert opacity-90 transition-opacity hover:opacity-100" />
             <span className="leading-none">
               <span className="block text-[1.05rem] font-medium uppercase tracking-[0.24em] text-white">SJ Golf</span>
-              <span className="mt-1 block text-[0.6rem] uppercase tracking-[0.4em] text-sand/80">Est. Miami, Florida</span>
+              <span className="mt-1 block text-[0.6rem] uppercase tracking-[0.28em] text-sand/80">{storeAddress}</span>
             </span>
           </div>
           <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/70">
@@ -32,6 +42,7 @@ export function Footer({ categories }: { categories: Cat[] }) {
         <div>
           <p className="eyebrow text-sand">Shop</p>
           <ul className="mt-4 space-y-2.5 text-sm text-white/75">
+            <li><Link href="/shop" className="hover:text-white">All Equipment</Link></li>
             {categories.map((c) => (
               <li key={c.slug}>
                 <Link href={`/${c.slug}`} className="hover:text-white">
@@ -61,12 +72,11 @@ export function Footer({ categories }: { categories: Cat[] }) {
             <li><Link href="/privacy-policy" className="hover:text-white">Privacy Policy</Link></li>
             <li><Link href="/terms-of-service" className="hover:text-white">Terms of Service</Link></li>
             <li><Link href="/shipping-policy" className="hover:text-white">Shipping</Link></li>
-            <li><Link href="/admin" className="hover:text-white">Store Admin</Link></li>
           </ul>
           <p className="eyebrow mt-7 text-sand">Support</p>
           <ul className="mt-3 space-y-1.5 text-sm text-white/75">
-            <li>support@sjgolfstore.com</li>
-            <li>(786) 600-5554</li>
+            <li>{storeEmail}</li>
+            <li>{storePhone}</li>
             <li>Mon–Fri, 9am–6pm ET</li>
           </ul>
         </div>
@@ -76,7 +86,7 @@ export function Footer({ categories }: { categories: Cat[] }) {
         <div className="wrap flex flex-col items-center justify-between gap-4 py-6 text-xs text-white/55 md:flex-row">
           <p>© {new Date().getFullYear()} SJ Golf. All rights reserved.</p>
           <div className="flex items-center gap-3">
-            {["VISA", "MASTERCARD", "AMEX", "PAYPAL", "APPLE PAY"].map((p) => (
+            {["VISA", "MASTERCARD", "AMEX", "APPLE PAY", "GOOGLE PAY"].map((p) => (
               <span key={p} className="border border-white/15 px-2 py-1 text-[0.6rem] tracking-[0.12em]">
                 {p}
               </span>

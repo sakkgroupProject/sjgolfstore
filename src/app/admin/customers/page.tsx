@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { addresses, orders, users } from "@/db/schema";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -16,35 +15,43 @@ export default async function AdminCustomers({ searchParams }: { searchParams: P
       user: users,
       orderCount: sql<number>`(select count(*) from ${orders} where ${orders.userId} = ${users.id})::int`,
       spent: sql<number>`(select coalesce(sum(${orders.totalCents}),0) from ${orders} where ${orders.userId} = ${users.id})::int`,
-      lastOrder: sql<Date | null>`(select max(${orders.createdAt}) from ${orders} where ${orders.userId} = ${users.id})`,
       addressCount: sql<number>`(select count(*) from ${addresses} where ${addresses.userId} = ${users.id})::int`,
     })
     .from(users)
-    .where(term ? or(ilike(users.email, term), ilike(users.firstName, term), ilike(users.lastName, term)) : undefined)
+    .where(
+      term
+        ? and(eq(users.role, "customer"), or(ilike(users.email, term), ilike(users.firstName, term), ilike(users.lastName, term)))
+        : eq(users.role, "customer"),
+    )
     .orderBy(desc(users.id))
     .limit(50);
 
-  const stats = await db
-    .select({
-      total: sql<number>`count(*) filter (where ${users.role} = 'customer')::int`,
-      marketing: sql<number>`count(*) filter (where ${users.acceptsMarketing})::int`,
-      disabled: sql<number>`count(*) filter (where ${users.status} = 'disabled')::int`,
-      lifetime: sql<number>`coalesce(sum(${orders.totalCents}),0)::int`,
-    })
-    .from(users)
-    .leftJoin(orders, eq(orders.userId, users.id));
-
-  const top = await db
-    .select({
-      email: orders.email,
-      name: sql<string>`${orders.firstName} || ' ' || ${orders.lastName}`,
-      spent: sql<number>`sum(${orders.totalCents})::int`,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(orders)
-    .groupBy(orders.email, orders.firstName, orders.lastName)
-    .orderBy(desc(sql`sum(${orders.totalCents})`))
-    .limit(5);
+  const [userStats, revenueStats, top] = await Promise.all([
+    db
+      .select({
+        total: sql<number>`count(*)::int`,
+        marketing: sql<number>`count(*) filter (where ${users.acceptsMarketing})::int`,
+        disabled: sql<number>`count(*) filter (where ${users.status} = 'disabled')::int`,
+      })
+      .from(users)
+      .where(eq(users.role, "customer")),
+    db
+      .select({
+        lifetime: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'paid' then ${orders.totalCents} else 0 end),0)::int`,
+      })
+      .from(orders),
+    db
+      .select({
+        email: orders.email,
+        name: sql<string>`max(${orders.firstName} || ' ' || ${orders.lastName})`,
+        spent: sql<number>`sum(${orders.totalCents})::int`,
+        count: sql<number>`count(*)::int`,
+      })
+      .from(orders)
+      .groupBy(orders.email)
+      .orderBy(desc(sql`sum(${orders.totalCents})`))
+      .limit(5),
+  ]);
 
   return (
     <div>
@@ -60,10 +67,10 @@ export default async function AdminCustomers({ searchParams }: { searchParams: P
       />
 
       <div className="grid gap-4 sm:grid-cols-4">
-        <StatCard label="Customers" value={String(stats[0]?.total ?? 0)} accent />
-        <StatCard label="Lifetime revenue" value={formatMoney(Number(stats[0]?.lifetime ?? 0))} />
-        <StatCard label="Marketing consent" value={String(stats[0]?.marketing ?? 0)} />
-        <StatCard label="Disabled accounts" value={String(stats[0]?.disabled ?? 0)} />
+        <StatCard label="Customers" value={String(userStats[0]?.total ?? 0)} accent />
+        <StatCard label="Lifetime revenue" value={formatMoney(Number(revenueStats[0]?.lifetime ?? 0))} />
+        <StatCard label="Marketing consent" value={String(userStats[0]?.marketing ?? 0)} />
+        <StatCard label="Disabled accounts" value={String(userStats[0]?.disabled ?? 0)} />
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1.6fr_1fr]">
@@ -110,9 +117,9 @@ export default async function AdminCustomers({ searchParams }: { searchParams: P
               </li>
             ))}
           </ul>
-          <Link href="/admin/reports" className="mt-4 inline-block text-xs font-semibold text-forest">
-            Download customer report →
-          </Link>
+          <a href="/api/admin/export?type=customers" download className="mt-4 inline-block text-xs font-semibold text-forest">
+            Download customer report (CSV) →
+          </a>
         </Panel>
       </div>
     </div>

@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminContent() {
   const [blocks, pageRows] = await Promise.all([
-    db.select().from(contentBlocks).where(eqSection("home")),
+    db.select().from(contentBlocks).where(eq(contentBlocks.section, "home")).orderBy(asc(contentBlocks.sortOrder)),
     db.select().from(pages).orderBy(asc(pages.slug)),
   ]);
 
@@ -23,7 +23,7 @@ export default async function AdminContent() {
 
       <div className="space-y-6">
         {blocks.map((block) => (
-          <Panel key={block.id} title={`Homepage · ${block.key}`}>
+          <Panel key={block.id} title={`Homepage · ${block.key} (${block.isPublished ? "Published" : "Draft"})`}>
             <form action={saveContentAction} className="grid gap-4">
               <input type="hidden" name="key" value={block.key} />
               <div className="grid gap-4 lg:grid-cols-2">
@@ -80,11 +80,8 @@ export default async function AdminContent() {
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center gap-4">
-                <label className="flex items-center gap-2.5 text-sm">
-                  <input type="checkbox" name="isPublished" defaultChecked={block.isPublished} className="size-4 accent-[#14392c]" /> Published
-                </label>
-                <button className="btn btn-dark">Save draft</button>
-                <button className="btn btn-primary">Publish</button>
+                <button type="submit" name="intent" value="draft" className="btn btn-dark">Save as draft</button>
+                <button type="submit" name="intent" value="publish" className="btn btn-primary">Publish</button>
               </div>
             </form>
           </Panel>
@@ -117,14 +114,4 @@ export default async function AdminContent() {
       </div>
     </div>
   );
-}
-
-function eqSection(section: string) {
-  return sqlEq(section);
-}
-
-function sqlEq(section: string) {
-  // small helper to avoid importing eq in multiple places
-  const { eq } = require("drizzle-orm") as typeof import("drizzle-orm");
-  return eq(contentBlocks.section, section);
 }

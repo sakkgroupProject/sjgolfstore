@@ -7,8 +7,22 @@ import { Badge, MiniBarChart, PageHeader, Panel, StatCard, Table } from "@/compo
 
 export const dynamic = "force-dynamic";
 
+function buildDailyChart(dailyRevenueRows: Array<{ day: string; total: number }>) {
+  const dailyMap = new Map(dailyRevenueRows.map((r) => [r.day, Number(r.total)]));
+  const chart: number[] = [];
+  const chartLabels: string[] = [];
+  const nowMs = Date.now();
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(nowMs - i * 86400_000);
+    const key = d.toISOString().slice(0, 10);
+    chart.push(dailyMap.get(key) ?? 0);
+    chartLabels.push(`${d.getUTCMonth() + 1}/${d.getUTCDate()}`);
+  }
+  return { chart, chartLabels };
+}
+
 export default async function AdminDashboard() {
-  const [orderMetrics, variantMetrics, customerCount, productCount, recent, topProducts, unread] =
+  const [orderMetrics, variantMetrics, customerCount, productCount, recent, topProducts, unread, dailyRevenueRows] =
     await Promise.all([
       db
         .select({
@@ -18,7 +32,7 @@ export default async function AdminDashboard() {
           processing: sql<number>`coalesce(sum(case when ${orders.fulfillmentStatus} = 'processing' then 1 else 0 end), 0)::int`,
           refunded: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'refunded' then 1 else 0 end), 0)::int`,
           aov: sql<number>`coalesce(avg(${orders.totalCents}), 0)::int`,
-          todaySales: sql<number>`coalesce(sum(case when ${orders.createdAt} > now() - interval '1 day' then ${orders.totalCents} else 0 end), 0)::int`,
+          todaySales: sql<number>`coalesce(sum(case when ${orders.paymentStatus} = 'paid' and ${orders.createdAt} > now() - interval '1 day' then ${orders.totalCents} else 0 end), 0)::int`,
         })
         .from(orders),
       db
@@ -28,7 +42,7 @@ export default async function AdminDashboard() {
         })
         .from(variants),
       db.select({ v: sql<number>`count(*)::int` }).from(users).where(eq(users.role, "customer")),
-      db.select({ v: sql<number>`count(*)::int` }).from(products),
+      db.select({ v: sql<number>`count(*)::int` }).from(products).where(eq(products.isActive, true)),
       db.select().from(orders).orderBy(desc(orders.id)).limit(8),
       db
         .select({
@@ -40,7 +54,15 @@ export default async function AdminDashboard() {
         .groupBy(orderItems.title)
         .orderBy(desc(sql`sum(${orderItems.totalCents})`))
         .limit(5),
-      db.select().from(notifications).orderBy(desc(notifications.id)).limit(5),
+      db.select().from(notifications).where(eq(notifications.isRead, false)).orderBy(desc(notifications.id)).limit(5),
+      db
+        .select({
+          day: sql<string>`to_char(date_trunc('day', ${orders.createdAt}), 'YYYY-MM-DD')`,
+          total: sql<number>`coalesce(sum(${orders.totalCents}), 0)::int`,
+        })
+        .from(orders)
+        .where(sql`${orders.paymentStatus} = 'paid' and ${orders.createdAt} >= date_trunc('day', now() - interval '13 days')`)
+        .groupBy(sql`date_trunc('day', ${orders.createdAt})`),
     ]);
 
   const stats = orderMetrics[0] ?? {
@@ -56,8 +78,7 @@ export default async function AdminDashboard() {
 
   const revenueCents = Number(stats.revenue);
   const orderTotal = Number(stats.orderCount);
-  const chart = Array.from({ length: 14 }, (_, i) => revenueCents / 14 * (0.6 + ((i * 37) % 80) / 100));
-  const chartLabels = Array.from({ length: 14 }, (_, i) => `${i + 1}`);
+  const { chart, chartLabels } = buildDailyChart(dailyRevenueRows);
 
   return (
     <div>
@@ -129,7 +150,7 @@ export default async function AdminDashboard() {
           </Table>
         </Panel>
 
-        <Panel title="Notifications" action={<Link href="/admin/notifications" className="text-xs text-forest">View all →</Link>}>
+        <Panel title="Unread notifications" action={<Link href="/admin/notifications" className="text-xs text-forest">View all →</Link>}>
           <ul className="space-y-3">
             {unread.map((n) => (
               <li key={n.id} className="border-b border-[#f1f3f1] pb-3 last:border-0 last:pb-0">
@@ -137,6 +158,7 @@ export default async function AdminDashboard() {
                 <p className="mt-0.5 text-xs text-ink-soft">{n.body}</p>
               </li>
             ))}
+            {!unread.length ? <li className="text-sm text-ink-soft">All caught up!</li> : null}
           </ul>
         </Panel>
       </div>

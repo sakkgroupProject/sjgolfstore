@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { categories, pages, products, settings } from "@/db/schema";
 import { Field, PageHeader, Panel, StatCard, Table } from "@/components/admin/ui";
@@ -7,14 +7,20 @@ import { saveSettingsAction, savePageAction } from "@/app/actions/admin";
 export const dynamic = "force-dynamic";
 
 export default async function AdminSeo() {
-  const [seoSettings, productRows, categoryRows, pageRows] = await Promise.all([
+  const [seoSettings, productStats, categoryRows, pageRows] = await Promise.all([
     db.select().from(settings).where(eq(settings.group, "seo")),
-    db.select({ id: products.id, title: products.title, seoTitle: products.seoTitle, seoDescription: products.seoDescription, slug: products.slug }).from(products).limit(60),
+    db
+      .select({
+        total: sql<number>`count(*)::int`,
+        missingDesc: sql<number>`count(*) filter (where ${products.seoDescription} = '' or ${products.seoDescription} is null)::int`,
+      })
+      .from(products)
+      .where(eq(products.isActive, true)),
     db.select().from(categories).orderBy(asc(categories.sortOrder)),
     db.select().from(pages).orderBy(asc(pages.slug)),
   ]);
 
-  const missingDescription = productRows.filter((p) => !p.seoDescription).length;
+  const stats = productStats[0] ?? { total: 0, missingDesc: 0 };
 
   return (
     <div>
@@ -23,8 +29,8 @@ export default async function AdminSeo() {
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard label="Default title" value={seoSettings.find((s) => s.key === "seo_default_title")?.value.slice(0, 18) ?? "—"} accent />
         <StatCard label="Robots" value={seoSettings.find((s) => s.key === "seo_robots")?.value ?? "index, follow"} />
-        <StatCard label="Products indexed" value={String(productRows.length)} />
-        <StatCard label="Missing descriptions" value={String(missingDescription)} />
+        <StatCard label="Active products" value={String(stats.total)} />
+        <StatCard label="Missing descriptions" value={String(stats.missingDesc)} />
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_1.4fr]">
@@ -84,9 +90,4 @@ export default async function AdminSeo() {
       </div>
     </div>
   );
-}
-
-function eqGroup(group: string) {
-  const { eq } = require("drizzle-orm") as typeof import("drizzle-orm");
-  return eq(settings.group, group);
 }

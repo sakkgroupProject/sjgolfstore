@@ -40,10 +40,17 @@ export default async function AdminDiscounts() {
                 </td>
                 <td className="py-3 pr-4 capitalize">{d.type.replace(/_/g, " ")}</td>
                 <td className="py-3 pr-4">
-                  {d.type === "percentage" ? `${d.value}%` : d.type === "fixed" ? `$${centsToInput(d.value)}` : "—"}
+                  {d.type === "percentage"
+                    ? `${d.value}%`
+                    : d.type === "fixed"
+                      ? `$${centsToInput(d.value)}`
+                      : d.type === "bxgy"
+                        ? `Buy ${d.buyQuantity} get ${d.getQuantity}`
+                        : "Free shipping"}
                 </td>
                 <td className="py-3 pr-4 text-xs text-ink-soft">
                   {d.minSubtotalCents ? `Min $${centsToInput(d.minSubtotalCents)}` : "No minimum"}
+                  {d.appliesTo !== "all" && d.appliesToRef ? ` · ${d.appliesTo}: ${d.appliesToRef}` : ""}
                   {d.usageLimit ? ` · Limit ${d.usageLimit}` : ""}
                   {d.endsAt ? ` · Ends ${formatDate(d.endsAt)}` : ""}
                 </td>
@@ -67,7 +74,7 @@ export default async function AdminDiscounts() {
           </Table>
         </Panel>
 
-        <Panel title="Create discount">
+        <Panel title="Create or update discount">
           <form action={saveDiscountAction} className="grid gap-4">
             <Field label="Code">
               <input name="code" required className="field uppercase" placeholder="SUMMER25" />
@@ -118,6 +125,9 @@ export default async function AdminDiscounts() {
                 <option value="collections">Specific collections</option>
               </select>
             </Field>
+            <Field label="Target slugs / IDs (if specific)" hint="Comma-separated product or collection slugs">
+              <input name="appliesToRef" className="field" placeholder="golf-balls, sj-tour-apex-driver" />
+            </Field>
             <Field label="Status">
               <select name="status" className="field">
                 {["active", "scheduled", "disabled"].map((s) => (
@@ -125,7 +135,7 @@ export default async function AdminDiscounts() {
                 ))}
               </select>
             </Field>
-            <button className="btn btn-dark">Create discount</button>
+            <button className="btn btn-dark">Save discount</button>
           </form>
         </Panel>
       </div>

@@ -7,7 +7,12 @@ export function formatMoney(cents: number | null | undefined): string {
 }
 
 export function dollarsToCents(input: string | number | null | undefined): number {
-  const n = typeof input === "number" ? input : Number.parseFloat(String(input ?? "0").replace(/[^0-9.\-]/g, ""));
+  if (typeof input === "number") {
+    return Number.isFinite(input) ? Math.round(input * 100) : 0;
+  }
+  const cleaned = String(input ?? "").trim().replace(/[$,\s]/g, "");
+  if (!cleaned || !/^-?\d+(\.\d+)?$/.test(cleaned)) return 0;
+  const n = Number(cleaned);
   if (!Number.isFinite(n)) return 0;
   return Math.round(n * 100);
 }
@@ -19,12 +24,14 @@ export function centsToInput(cents: number | null | undefined): string {
 export function formatDate(date: Date | string | null | undefined): string {
   if (!date) return "—";
   const d = typeof date === "string" ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function formatDateTime(date: Date | string | null | undefined): string {
   if (!date) return "—";
   const d = typeof date === "string" ? new Date(date) : date;
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleString("en-US", {
     month: "short",
     day: "numeric",

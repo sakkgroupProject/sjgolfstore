@@ -11,10 +11,11 @@ const REPORTS = [
   { type: "orders", title: "Sales report", body: "Every order with totals, discount, tax and fulfillment state." },
   { type: "products", title: "Product report", body: "Catalogue with pricing, status and SEO metadata." },
   { type: "inventory", title: "Inventory report", body: "SKU level stock, cost and stock status." },
+  { type: "customers", title: "Customer report", body: "Registered customer accounts, contact info and marketing consent." },
 ];
 
 export default async function AdminReports() {
-  const [salesByDay, refunds, topProducts, taxByState] = await Promise.all([
+  const [salesByDay, refunds, topProducts, taxByState, summaryStats] = await Promise.all([
     db
       .select({
         day: sql<string>`to_char(${orders.createdAt}, 'YYYY-MM-DD')`,
@@ -44,15 +45,20 @@ export default async function AdminReports() {
       .groupBy(orders.state)
       .orderBy(desc(sql`sum(${orders.taxCents})`))
       .limit(8),
+    Promise.all([
+      db.select({ v: sql<number>`count(*)::int` }).from(products),
+      db.select({ v: sql<number>`count(*)::int` }).from(transactions).where(sql`${transactions.type} = 'refund'`),
+      db.select({ v: sql<number>`coalesce(sum(${orders.taxCents}),0)::int`, days: sql<number>`count(distinct to_char(${orders.createdAt}, 'YYYY-MM-DD'))::int` }).from(orders),
+    ]),
   ]);
 
-  const productCount = await db.select({ v: sql<number>`count(*)::int` }).from(products);
+  const [productCount, refundCount, taxAndDays] = summaryStats;
 
   return (
     <div>
       <PageHeader title="Reports" subtitle="Downloadable CSV reports for finance and operations" />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {REPORTS.map((r) => (
           <div key={r.type} className="rounded-sm border border-[#e2e6e2] bg-white p-5">
             <p className="text-sm font-semibold">{r.title}</p>
@@ -66,9 +72,9 @@ export default async function AdminReports() {
 
       <div className="mt-4 grid gap-4 sm:grid-cols-4">
         <StatCard label="Products reported" value={String(Number(productCount[0]?.v ?? 0))} accent />
-        <StatCard label="Refunds" value={String(refunds.length)} />
-        <StatCard label="Tax collected" value={formatMoney(taxByState.reduce((s, t) => s + Number(t.tax), 0))} />
-        <StatCard label="Reporting days" value={String(salesByDay.length)} />
+        <StatCard label="Refunds" value={String(Number(refundCount[0]?.v ?? 0))} />
+        <StatCard label="Tax collected" value={formatMoney(Number(taxAndDays[0]?.v ?? 0))} />
+        <StatCard label="Reporting days" value={String(Number(taxAndDays[0]?.days ?? 0))} />
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-2">
@@ -98,7 +104,7 @@ export default async function AdminReports() {
 
         <Panel title="Refund report">
           {refunds.length ? (
-            <Table head={["Order", "Transaction", "Amount", "Reason", "Date"]}>
+            <Table head={["Order", "Transaction", "Amount", "Provider", "Date"]}>
               {refunds.map(({ tx, order }) => (
                 <tr key={tx.id}>
                   <td className="py-2.5 pr-4">
@@ -106,7 +112,7 @@ export default async function AdminReports() {
                   </td>
                   <td className="py-2.5 pr-4 text-xs text-ink-soft">{tx.providerTxId}</td>
                   <td className="py-2.5 pr-4 font-semibold">{formatMoney(tx.amountCents)}</td>
-                  <td className="py-2.5 pr-4 text-xs text-ink-soft">Customer return</td>
+                  <td className="py-2.5 pr-4 text-xs text-ink-soft">{tx.provider}</td>
                   <td className="py-2.5 whitespace-nowrap text-xs text-ink-soft">{formatDate(tx.createdAt)}</td>
                 </tr>
               ))}

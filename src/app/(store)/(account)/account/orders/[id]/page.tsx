@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orderEvents, orderItems, orders } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
@@ -12,18 +12,21 @@ export const metadata: Metadata = { title: "Order Details", robots: { index: fal
 
 export default async function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  const orderId = Number(id);
+  if (!Number.isInteger(orderId) || orderId <= 0) notFound();
+
   const user = await getCurrentUser();
   if (!user) return null;
   const rows = await db
     .select()
     .from(orders)
-    .where(and(eq(orders.id, Number(id)), eq(orders.userId, user.id)))
+    .where(and(eq(orders.id, orderId), eq(orders.userId, user.id)))
     .limit(1);
   const order = rows[0];
   if (!order) notFound();
   const [items, events] = await Promise.all([
     db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
-    db.select().from(orderEvents).where(eq(orderEvents.orderId, order.id)),
+    db.select().from(orderEvents).where(eq(orderEvents.orderId, order.id)).orderBy(desc(orderEvents.id)),
   ]);
 
   return (
@@ -51,7 +54,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               </span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold">{i.title}</p>
-                <p className="mt-1 text-xs uppercase tracking-wider text-ink-soft">{i.variantTitle}</p>
+                {i.variantTitle ? <p className="mt-1 text-xs uppercase tracking-wider text-ink-soft">{i.variantTitle}</p> : null}
                 <p className="mt-1 text-xs text-moss">SKU {i.sku}</p>
                 <p className="mt-2 text-sm">
                   Qty {i.quantity} × {formatMoney(i.unitPriceCents)}
@@ -69,6 +72,7 @@ export default async function OrderDetailPage({ params }: { params: Promise<{ id
               {order.firstName} {order.lastName}
               <br />
               {order.address1}
+              {order.address2 ? <><br />{order.address2}</> : null}
               <br />
               {order.city}, {order.state} {order.postalCode}
               <br />

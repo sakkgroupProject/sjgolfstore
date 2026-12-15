@@ -3,6 +3,7 @@ import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orderItems, orders } from "@/db/schema";
+import { getRequestIp, rateLimit } from "@/lib/auth";
 import { formatDate, formatDateTime, formatMoney } from "@/lib/format";
 import { TrackOrderForm } from "@/components/store/account-forms";
 
@@ -20,25 +21,36 @@ export default async function TrackOrderPage({
   searchParams: Promise<{ number?: string; email?: string }>;
 }) {
   const { number, email } = await searchParams;
-  const rows =
-    number && email
-      ? await db
-          .select()
-          .from(orders)
-          .where(and(eq(orders.orderNumber, number.trim().toUpperCase()), eq(orders.email, email.trim().toLowerCase())))
-          .limit(1)
-      : [];
-  const order = rows[0];
+  const hasAttempt = Boolean(number?.trim() || email?.trim());
+
+  let rateLimited = false;
+  let order: typeof orders.$inferSelect | undefined;
+
+  if (number?.trim() && email?.trim()) {
+    const ip = (await getRequestIp()) || "unknown";
+    const limit = await rateLimit(`track-order:${ip}`, 30, 900);
+    if (!limit.ok) {
+      rateLimited = true;
+    } else {
+      const rows = await db
+        .select()
+        .from(orders)
+        .where(and(eq(orders.orderNumber, number.trim().toUpperCase()), eq(orders.email, email.trim().toLowerCase())))
+        .limit(1);
+      order = rows[0];
+    }
+  }
+
   const items = order ? await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)) : [];
 
   const stepIndex = order
     ? order.fulfillmentStatus === "delivered"
       ? 4
-      : order.fulfillmentStatus === "shipped"
+      : order.fulfillmentStatus === "shipped" || order.fulfillmentStatus === "partially shipped"
         ? 3
         : order.fulfillmentStatus === "processing" || order.fulfillmentStatus === "packed"
           ? 2
-          : order.paymentStatus === "paid"
+          : order.paymentStatus === "paid" || order.paymentStatus === "partially_refunded"
             ? 1
             : 0
     : -1;
@@ -55,7 +67,11 @@ export default async function TrackOrderPage({
         <TrackOrderForm defaults={{ number, email }} />
       </div>
 
-      {number && !order ? (
+      {rateLimited ? (
+        <div className="mt-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Too many order lookups right now. Please wait a few minutes and try again.
+        </div>
+      ) : hasAttempt && !order ? (
         <div className="mt-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           We could not find an order matching that number and email. Double-check both, or contact support.
         </div>
@@ -72,14 +88,21 @@ export default async function TrackOrderPage({
               </div>
               <div className="text-right">
                 <p className="label">Status</p>
-                <p className="mt-1 text-sm font-semibold capitalize text-forest">{order.fulfillmentStatus}</p>
+                <p className="mt-1 text-sm font-semibold capitalize text-forest">
+                  {order.status === "cancelled"
+                    ? "Cancelled"
+                    : order.paymentStatus === "refunded"
+                      ? "Refunded"
+                      : order.fulfillmentStatus}
+                </p>
               </div>
             </div>
 
-            {order.status === "cancelled" ? (
+            {order.status === "cancelled" || order.paymentStatus === "refunded" ? (
               <p className="mt-6 border border-line bg-paper px-4 py-3 text-sm text-ink-soft">
-                This order was cancelled. If you were expecting a refund, allow 5–10 business days for it to appear on
-                your statement.
+                {order.paymentStatus === "refunded"
+                  ? "This order has been refunded. Allow 5–10 business days for the credit to appear on your statement."
+                  : "This order was cancelled. If you were expecting a refund, allow 5–10 business days for it to appear on your statement."}
               </p>
             ) : (
               <ol className="mt-8 space-y-4">
@@ -114,7 +137,7 @@ export default async function TrackOrderPage({
                   <span>
                     <span className="block font-medium">{i.title}</span>
                     <span className="block text-xs uppercase tracking-wider text-ink-soft">
-                      {i.variantTitle} · Qty {i.quantity}
+                      {i.variantTitle ? `${i.variantTitle} · ` : ""}Qty {i.quantity}
                     </span>
                   </span>
                   <span className="font-semibold">{formatMoney(i.totalCents)}</span>
@@ -122,11 +145,17 @@ export default async function TrackOrderPage({
               ))}
             </ul>
 
-            <div className="mt-5 flex items-center justify-between border-t border-line pt-4">
-              <span className="text-sm text-ink-soft">Order total</span>
-              <span className="text-lg font-semibold">{formatMoney(order.totalCents)}</span>
-            </div>
-            <p className="mt-4 text-xs text-ink-soft">Last updated {formatDateTime(order.createdAt)}</p>
+            <dl className="mt-5 space-y-1.5 border-t border-line pt-4 text-sm">
+              <div className="flex justify-between"><dt className="text-ink-soft">Subtotal</dt><dd>{formatMoney(order.subtotalCents)}</dd></div>
+              {order.discountCents ? <div className="flex justify-between text-forest"><dt>Discount</dt><dd>−{formatMoney(order.discountCents)}</dd></div> : null}
+              <div className="flex justify-between"><dt className="text-ink-soft">Shipping</dt><dd>{order.shippingCents ? formatMoney(order.shippingCents) : "Free"}</dd></div>
+              <div className="flex justify-between"><dt className="text-ink-soft">Tax</dt><dd>{formatMoney(order.taxCents)}</dd></div>
+              <div className="flex items-center justify-between border-t border-line pt-2">
+                <dt className="text-sm font-medium text-ink">Order total</dt>
+                <dd className="text-lg font-semibold">{formatMoney(order.totalCents)}</dd>
+              </div>
+            </dl>
+            <p className="mt-4 text-xs text-ink-soft">Order created {formatDateTime(order.createdAt)}</p>
           </div>
 
           <p className="mt-6 text-center text-sm text-ink-soft">

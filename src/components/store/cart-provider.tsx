@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -11,7 +13,6 @@ import {
   useTransition,
   type ReactNode,
 } from "react";
-import Image from "next/image";
 import { removeCartItemAction, updateCartItemAction } from "@/app/actions/cart";
 import { formatMoney } from "@/lib/format";
 
@@ -24,6 +25,8 @@ export type DrawerLine = {
   quantity: number;
   unitPriceCents: number;
   lineTotalCents: number;
+  inventoryQty?: number;
+  allowBackorder?: boolean;
 };
 
 export type DrawerTotals = {
@@ -32,6 +35,8 @@ export type DrawerTotals = {
   itemCount: number;
   discountCode: string;
   discountLabel: string;
+  freeShippingThresholdCents?: number;
+  hasFreeShippingDiscount?: boolean;
 };
 
 type Ctx = { open: (options?: { message?: string }) => void };
@@ -50,34 +55,50 @@ export function CartProvider({
   lines: DrawerLine[];
   totals: DrawerTotals;
 }) {
+  const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const [pending, startTransition] = useTransition();
-  const freeShippingBar = Math.max(0, 10000 - totals.subtotalCents);
+
+  const threshold = totals.freeShippingThresholdCents ?? 10000;
+  const freeShippingBar = totals.hasFreeShippingDiscount ? 0 : Math.max(0, threshold - totals.subtotalCents);
 
   const open = useCallback((options?: { message?: string }) => {
-    if (options?.message) setMessage(options.message);
+    setMessage(options?.message ?? "");
+    setErrorMsg("");
     setIsOpen(true);
   }, []);
 
   useEffect(() => {
     document.body.style.overflow = isOpen ? "hidden" : "";
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [isOpen]);
 
   const value = useMemo(() => ({ open }), [open]);
 
   const update = (id: number, quantity: number) => {
+    setErrorMsg("");
     startTransition(async () => {
-      await updateCartItemAction(id, quantity);
+      const res = await updateCartItemAction(id, quantity);
+      if (!res.ok && res.error) setErrorMsg(res.error);
+      router.refresh();
     });
   };
 
   const remove = (id: number) => {
+    setErrorMsg("");
     startTransition(async () => {
       await removeCartItemAction(id);
+      router.refresh();
     });
   };
 
@@ -85,8 +106,9 @@ export function CartProvider({
     <CartDrawerContext.Provider value={value}>
       {children}
       {isOpen ? (
-        <div className="fixed inset-0 z-[80] flex justify-end">
+        <div className="fixed inset-0 z-[80] flex justify-end" role="dialog" aria-modal="true" aria-label="Shopping cart">
           <button
+            type="button"
             aria-label="Close cart"
             className="absolute inset-0 animate-fade-in bg-ink/45 backdrop-blur-[1px]"
             onClick={() => setIsOpen(false)}
@@ -100,6 +122,7 @@ export function CartProvider({
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
                 className="grid size-9 place-items-center rounded-full border border-line text-ink transition hover:border-ink"
                 aria-label="Close"
@@ -111,20 +134,25 @@ export function CartProvider({
             {message ? (
               <div className="border-b border-line bg-paper px-6 py-3 text-xs tracking-wide text-forest">{message}</div>
             ) : null}
+            {errorMsg ? (
+              <div className="border-b border-red-200 bg-red-50 px-6 py-3 text-xs text-red-700">{errorMsg}</div>
+            ) : null}
 
-            {totals.subtotalCents < 10000 ? (
+            {lines.length > 0 && freeShippingBar > 0 ? (
               <div className="border-b border-line px-6 py-4">
                 <p className="text-xs text-ink-soft">
-                  {freeShippingBar > 0
-                    ? `You are ${formatMoney(freeShippingBar)} away from free U.S. shipping`
-                    : "You've unlocked free U.S. shipping"}
+                  You are {formatMoney(freeShippingBar)} away from free U.S. shipping
                 </p>
                 <div className="mt-2 h-[3px] w-full bg-paper-warm">
                   <div
                     className="h-full bg-forest transition-all"
-                    style={{ width: `${Math.min(100, (totals.subtotalCents / 10000) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (totals.subtotalCents / Math.max(threshold, 1)) * 100)}%` }}
                   />
                 </div>
+              </div>
+            ) : lines.length > 0 ? (
+              <div className="border-b border-line bg-paper/60 px-6 py-3 text-xs font-medium text-forest">
+                ✓ You&apos;ve unlocked free U.S. shipping
               </div>
             ) : null}
 
@@ -142,64 +170,73 @@ export function CartProvider({
                 </div>
               ) : (
                 <ul className="divide-y divide-line">
-                  {lines.map((line) => (
-                    <li key={line.id} className="flex gap-4 py-5">
-                      <Link
-                        href={`/products/${line.slug}`}
-                        onClick={() => setIsOpen(false)}
-                        className="relative size-20 shrink-0 overflow-hidden bg-paper-warm"
-                      >
-                        {line.imageUrl ? (
-                          <Image src={line.imageUrl} alt={line.title} fill sizes="80px" className="object-contain p-1" />
-                        ) : null}
-                      </Link>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex justify-between gap-3">
-                          <Link
-                            href={`/products/${line.slug}`}
-                            onClick={() => setIsOpen(false)}
-                            className="truncate text-sm font-semibold hover:text-forest"
-                          >
-                            {line.title}
-                          </Link>
-                          <span className="whitespace-nowrap text-sm font-semibold">
-                            {formatMoney(line.lineTotalCents)}
-                          </span>
-                        </div>
-                        {line.variantTitle ? (
-                          <p className="mt-0.5 text-xs uppercase tracking-wider text-ink-soft">{line.variantTitle}</p>
-                        ) : null}
-                        <div className="mt-3 flex items-center justify-between">
-                          <div className="inline-flex items-center border border-line">
-                            <button
-                              onClick={() => update(line.id, line.quantity - 1)}
-                              disabled={pending}
-                              className="px-2.5 py-1.5 text-sm transition hover:bg-paper"
-                              aria-label="Decrease quantity"
+                  {lines.map((line) => {
+                    const atMax =
+                      !line.allowBackorder &&
+                      typeof line.inventoryQty === "number" &&
+                      line.quantity >= line.inventoryQty;
+                    return (
+                      <li key={line.id} className="flex gap-4 py-5">
+                        <Link
+                          href={`/products/${line.slug}`}
+                          onClick={() => setIsOpen(false)}
+                          className="relative size-20 shrink-0 overflow-hidden bg-paper-warm"
+                        >
+                          {line.imageUrl ? (
+                            <Image src={line.imageUrl} alt={line.title} fill sizes="80px" className="object-contain p-1" />
+                          ) : null}
+                        </Link>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex justify-between gap-3">
+                            <Link
+                              href={`/products/${line.slug}`}
+                              onClick={() => setIsOpen(false)}
+                              className="truncate text-sm font-semibold hover:text-forest"
                             >
-                              −
-                            </button>
-                            <span className="w-8 text-center text-sm tabular-nums">{line.quantity}</span>
+                              {line.title}
+                            </Link>
+                            <span className="whitespace-nowrap text-sm font-semibold">
+                              {formatMoney(line.lineTotalCents)}
+                            </span>
+                          </div>
+                          {line.variantTitle ? (
+                            <p className="mt-0.5 text-xs uppercase tracking-wider text-ink-soft">{line.variantTitle}</p>
+                          ) : null}
+                          <div className="mt-3 flex items-center justify-between">
+                            <div className="inline-flex items-center border border-line">
+                              <button
+                                type="button"
+                                onClick={() => update(line.id, line.quantity - 1)}
+                                disabled={pending}
+                                className="px-2.5 py-1.5 text-sm transition hover:bg-paper disabled:opacity-40"
+                                aria-label="Decrease quantity"
+                              >
+                                −
+                              </button>
+                              <span className="w-8 text-center text-sm tabular-nums">{line.quantity}</span>
+                              <button
+                                type="button"
+                                onClick={() => update(line.id, line.quantity + 1)}
+                                disabled={pending || atMax}
+                                className="px-2.5 py-1.5 text-sm transition hover:bg-paper disabled:opacity-40"
+                                aria-label="Increase quantity"
+                              >
+                                +
+                              </button>
+                            </div>
                             <button
-                              onClick={() => update(line.id, line.quantity + 1)}
+                              type="button"
+                              onClick={() => remove(line.id)}
                               disabled={pending}
-                              className="px-2.5 py-1.5 text-sm transition hover:bg-paper"
-                              aria-label="Increase quantity"
+                              className="text-[0.7rem] uppercase tracking-widest text-ink-soft underline decoration-line underline-offset-4 transition hover:text-ink"
                             >
-                              +
+                              Remove
                             </button>
                           </div>
-                          <button
-                            onClick={() => remove(line.id)}
-                            disabled={pending}
-                            className="text-[0.7rem] uppercase tracking-widest text-ink-soft underline decoration-line underline-offset-4 transition hover:text-ink"
-                          >
-                            Remove
-                          </button>
                         </div>
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

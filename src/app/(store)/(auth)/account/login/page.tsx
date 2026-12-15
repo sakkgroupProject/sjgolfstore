@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
+import { safeInternalPath } from "@/lib/validation";
 import { LoginForm } from "@/components/store/auth-forms";
 
 export const metadata: Metadata = {
@@ -15,10 +16,12 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{ next?: string; reset?: string; signedout?: string; locked?: string }>;
 }) {
-  const user = await getCurrentUser();
-  if (user) redirect("/account");
   const params = await searchParams;
-  const next = params.next?.startsWith("/") && !params.next.startsWith("//") ? params.next : "/account";
+  const next = safeInternalPath(params.next);
+  const user = await getCurrentUser();
+  if (user) {
+    redirect(user.role === "admin" || user.role === "staff" ? "/admin/dashboard" : next);
+  }
 
   return (
     <div className="wrap max-w-md py-16 md:py-24">
@@ -35,7 +38,12 @@ export default async function LoginPage({
       ) : null}
       {params.signedout ? (
         <p className="mt-6 border border-line bg-paper px-4 py-3 text-sm text-ink-soft">
-          You have been signed out of all devices.
+          You have been signed out.
+        </p>
+      ) : null}
+      {params.locked ? (
+        <p className="mt-6 border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Your account was temporarily locked due to repeated failed sign-in attempts. Please wait a few minutes before trying again.
         </p>
       ) : null}
 

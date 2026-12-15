@@ -1,6 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Suspense } from "react";
 import { getFacets, listProducts, type ProductFilters } from "@/lib/catalog";
 import { ProductCard } from "./product-card";
 import { Filters, SortBar, SortMenu } from "./filters";
@@ -13,37 +12,24 @@ function toList(value: string | string[] | undefined): string[] {
 }
 
 export function parseFilters(params: ShopSearchParams): ProductFilters {
-  const priceMin = params.priceMin ? Number(params.priceMin) * 100 : undefined;
-  const priceMax = params.priceMax ? Number(params.priceMax) * 100 : undefined;
+  const rawMin = params.priceMin ? Number(params.priceMin) * 100 : undefined;
+  const rawMax = params.priceMax ? Number(params.priceMax) * 100 : undefined;
+  const rawPage = params.page ? Number(params.page) : 1;
   return {
     brands: toList(params.brand),
     hands: toList(params.hand),
     flexes: toList(params.flex),
     sizes: toList(params.size),
     tags: toList(params.tag),
-    priceMin: Number.isFinite(priceMin as number) ? priceMin : undefined,
-    priceMax: Number.isFinite(priceMax as number) ? priceMax : undefined,
+    priceMin: rawMin !== undefined && Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : undefined,
+    priceMax: rawMax !== undefined && Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : undefined,
     inStock: params.stock === "1",
     onSale: params.sale === "1",
     q: typeof params.q === "string" ? params.q : undefined,
     sort: typeof params.sort === "string" ? params.sort : "featured",
-    page: params.page ? Number(params.page) : 1,
+    page: Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1,
     perPage: 12,
   };
-}
-
-export function buildQuery(params: ShopSearchParams, overrides: Record<string, string | null>) {
-  const sp = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (typeof value === "string") sp.set(key, value);
-    else if (Array.isArray(value)) value.forEach((v) => sp.append(key, v));
-  }
-  for (const [key, value] of Object.entries(overrides)) {
-    if (value === null) sp.delete(key);
-    else sp.set(key, value);
-  }
-  const qs = sp.toString();
-  return qs ? `?${qs}` : "";
 }
 
 export async function ShopView({
@@ -95,8 +81,10 @@ export async function ShopView({
       </section>
 
       <div className="wrap py-10 md:py-14">
-        <div className="grid gap-10 lg:gap-14">
-          <div className="order-1">
+        <div className="grid gap-10 lg:grid-cols-[16rem_1fr] lg:gap-12">
+          <Filters facets={facets} basePath={basePath} />
+
+          <div className="min-w-0">
             <div className="flex items-center justify-between gap-4 pb-6">
               <p className="text-sm text-ink-soft">
                 Showing <span className="font-semibold text-ink">{items.length}</span> of {total} products
@@ -135,8 +123,9 @@ export async function ShopView({
                     <Link
                       key={n}
                       href={qs ? `${basePath}?${qs}` : basePath}
-                      className={`grid size-10 place-items-center border text-sm transition ${n === page ? "border-forest bg-forest text-white" : "border-line hover:border-ink"
-                        }`}
+                      className={`grid size-10 place-items-center border text-sm transition ${
+                        n === page ? "border-forest bg-forest text-white" : "border-line hover:border-ink"
+                      }`}
                     >
                       {n}
                     </Link>

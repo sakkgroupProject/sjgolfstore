@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import { useFormStatus } from "react-dom";
 import {
   changePasswordAction,
   saveAddressAction,
@@ -39,22 +40,24 @@ export function ProfileForm({
     <form action={action} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="label mb-2 block">First name</label>
-          <input name="firstName" defaultValue={user.firstName} autoComplete="given-name" className="field" />
+          <label className="label mb-2 block" htmlFor="prof-first">First name</label>
+          <input id="prof-first" name="firstName" defaultValue={user.firstName} autoComplete="given-name" required maxLength={60} className="field" />
+          <Err state={state} name="firstName" />
         </div>
         <div>
-          <label className="label mb-2 block">Last name</label>
-          <input name="lastName" defaultValue={user.lastName} autoComplete="family-name" className="field" />
+          <label className="label mb-2 block" htmlFor="prof-last">Last name</label>
+          <input id="prof-last" name="lastName" defaultValue={user.lastName} autoComplete="family-name" required maxLength={60} className="field" />
+          <Err state={state} name="lastName" />
         </div>
       </div>
       <div>
-        <label className="label mb-2 block">Email</label>
-        <input defaultValue={user.email} disabled className="field bg-paper text-ink-soft" />
+        <label className="label mb-2 block" htmlFor="prof-email">Email</label>
+        <input id="prof-email" defaultValue={user.email} disabled className="field bg-paper text-ink-soft" />
         <p className="mt-1 text-xs text-ink-soft">Contact support to change the email on your account.</p>
       </div>
       <div>
-        <label className="label mb-2 block">Phone</label>
-        <input name="phone" defaultValue={user.phone} autoComplete="tel" className="field" />
+        <label className="label mb-2 block" htmlFor="prof-phone">Phone</label>
+        <input id="prof-phone" name="phone" defaultValue={user.phone} autoComplete="tel" className="field" />
         <Err state={state} name="phone" />
       </div>
       <label className="flex items-start gap-2.5 text-sm text-ink-soft">
@@ -74,17 +77,17 @@ export function PasswordForm() {
   return (
     <form action={action} className="space-y-4">
       <div>
-        <label className="label mb-2 block">Current password</label>
-        <input name="current" type="password" autoComplete="current-password" className="field" required />
+        <label className="label mb-2 block" htmlFor="pw-current">Current password</label>
+        <input id="pw-current" name="current" type="password" autoComplete="current-password" className="field" required />
         <Err state={state} name="current" />
       </div>
       <div>
-        <label className="label mb-2 block">New password</label>
-        <input name="next" type="password" autoComplete="new-password" className="field" required minLength={8} />
+        <label className="label mb-2 block" htmlFor="pw-next">New password</label>
+        <input id="pw-next" name="next" type="password" autoComplete="new-password" className="field" required minLength={8} maxLength={200} />
         <Err state={state} name="next" />
       </div>
       <p className="text-xs text-ink-soft">
-        Changing your password signs out every other device for your security.
+        Use 8+ chars with a letter, a number, and an uppercase letter, symbol, or 12+ characters. Changing your password signs out every other device.
       </p>
       <Notice state={state} />
       <button disabled={pending} className="btn btn-outline">
@@ -96,63 +99,81 @@ export function PasswordForm() {
 
 export function AddressForm() {
   const [state, action, pending] = useActionState(saveAddressAction, IDLE);
+  const [country, setCountry] = useState("United States");
+
   return (
     <form action={action} className="grid gap-4 sm:grid-cols-2">
       <div>
-        <label className="label mb-2 block">Label</label>
-        <input name="label" defaultValue="Home" className="field" maxLength={40} />
+        <label className="label mb-2 block" htmlFor="addr-label">Label</label>
+        <input id="addr-label" name="label" defaultValue="Home" className="field" maxLength={40} required />
+        <Err state={state} name="label" />
       </div>
       <div>
-        <label className="label mb-2 block">Phone</label>
-        <input name="phone" autoComplete="tel" className="field" />
+        <label className="label mb-2 block" htmlFor="addr-phone">Phone</label>
+        <input id="addr-phone" name="phone" autoComplete="tel" className="field" />
+        <Err state={state} name="phone" />
       </div>
       <div>
-        <label className="label mb-2 block">First name</label>
-        <input name="firstName" autoComplete="given-name" className="field" required />
+        <label className="label mb-2 block" htmlFor="addr-first">First name</label>
+        <input id="addr-first" name="firstName" autoComplete="given-name" className="field" required maxLength={60} />
         <Err state={state} name="firstName" />
       </div>
       <div>
-        <label className="label mb-2 block">Last name</label>
-        <input name="lastName" autoComplete="family-name" className="field" required />
+        <label className="label mb-2 block" htmlFor="addr-last">Last name</label>
+        <input id="addr-last" name="lastName" autoComplete="family-name" className="field" required maxLength={60} />
         <Err state={state} name="lastName" />
       </div>
       <div className="sm:col-span-2">
-        <label className="label mb-2 block">Street address</label>
-        <input name="address1" autoComplete="address-line1" className="field" required />
+        <label className="label mb-2 block" htmlFor="addr-line1">Street address</label>
+        <input id="addr-line1" name="address1" autoComplete="address-line1" className="field" required maxLength={160} />
         <Err state={state} name="address1" />
       </div>
       <div className="sm:col-span-2">
-        <label className="label mb-2 block">Apartment, suite (optional)</label>
-        <input name="address2" autoComplete="address-line2" className="field" />
+        <label className="label mb-2 block" htmlFor="addr-line2">Apartment, suite (optional)</label>
+        <input id="addr-line2" name="address2" autoComplete="address-line2" className="field" maxLength={160} />
+        <Err state={state} name="address2" />
       </div>
       <div>
-        <label className="label mb-2 block">City</label>
-        <input name="city" autoComplete="address-level2" className="field" required />
+        <label className="label mb-2 block" htmlFor="addr-city">City</label>
+        <input id="addr-city" name="city" autoComplete="address-level2" className="field" required maxLength={80} />
         <Err state={state} name="city" />
       </div>
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <label className="label mb-2 block">State</label>
-          <select name="state" className="field" defaultValue="FL">
-            {STATES.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
-          </select>
+          <label className="label mb-2 block" htmlFor="addr-state">
+            {country === "United States" ? "State" : "State / Province"}
+          </label>
+          {country === "United States" ? (
+            <select id="addr-state" name="state" className="field" defaultValue="FL">
+              {STATES.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          ) : (
+            <input id="addr-state" name="state" autoComplete="address-level1" className="field" required maxLength={60} placeholder="Province / Region" />
+          )}
           <Err state={state} name="state" />
         </div>
         <div>
-          <label className="label mb-2 block">ZIP</label>
-          <input name="postalCode" autoComplete="postal-code" className="field" required />
+          <label className="label mb-2 block" htmlFor="addr-zip">ZIP / Postal code</label>
+          <input id="addr-zip" name="postalCode" autoComplete="postal-code" className="field" required maxLength={16} />
           <Err state={state} name="postalCode" />
         </div>
       </div>
       <div className="sm:col-span-2">
-        <label className="label mb-2 block">Country</label>
-        <select name="country" className="field">
-          {["United States", "Canada", "United Kingdom", "Australia"].map((c) => (
+        <label className="label mb-2 block" htmlFor="addr-country">Country</label>
+        <select
+          id="addr-country"
+          name="country"
+          className="field"
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+        >
+          {["United States", "Canada", "United Kingdom", "Australia", "Germany", "Japan"].map((c) => (
             <option key={c} value={c}>{c}</option>
           ))}
         </select>
+        <Err state={state} name="country" />
       </div>
       <label className="flex items-center gap-2.5 text-sm text-ink-soft sm:col-span-2">
         <input type="checkbox" name="isDefault" className="size-4 accent-[#14392c]" /> Set as default address
@@ -171,30 +192,31 @@ export function TrackOrderForm({ defaults }: { defaults?: { number?: string; ema
   return (
     <form action="/track-order" className="grid gap-4 sm:grid-cols-2">
       <div>
-        <label className="label mb-2 block">Order number</label>
-        <input name="number" defaultValue={defaults?.number ?? ""} className="field" placeholder="SJ10255" required />
+        <label className="label mb-2 block" htmlFor="track-number">Order number</label>
+        <input id="track-number" name="number" defaultValue={defaults?.number ?? ""} className="field" placeholder="SJ10255" required />
       </div>
       <div>
-        <label className="label mb-2 block">Email</label>
-        <input name="email" type="email" autoComplete="email" defaultValue={defaults?.email ?? ""} className="field" placeholder="you@example.com" required />
+        <label className="label mb-2 block" htmlFor="track-email">Email</label>
+        <input id="track-email" name="email" type="email" autoComplete="email" defaultValue={defaults?.email ?? ""} className="field" placeholder="you@example.com" required />
       </div>
       <button className="btn btn-primary sm:col-span-2 sm:w-auto sm:px-10">Track Order</button>
     </form>
   );
 }
 
+function SignOutSubmit() {
+  const { pending } = useFormStatus();
+  return (
+    <button type="submit" disabled={pending} className="btn btn-outline">
+      {pending ? "Signing out…" : "Sign out of all devices"}
+    </button>
+  );
+}
+
 export function SignOutEverywhereButton() {
   return (
-    <form action="/account/sessions" method="get">
-      <button
-        formAction={async () => {
-          const { signOutEverywhereAction } = await import("@/app/actions/auth");
-          await signOutEverywhereAction();
-        }}
-        className="btn btn-outline"
-      >
-        Sign out of all devices
-      </button>
+    <form action={signOutEverywhereAction}>
+      <SignOutSubmit />
     </form>
   );
 }

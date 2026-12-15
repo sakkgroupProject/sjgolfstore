@@ -20,6 +20,8 @@ export function Stars({ rating, size = 12 }: { rating: number; size?: number }) 
 
 export function ProductCard({ product, priority = false }: { product: ProductCardData; priority?: boolean }) {
   const onSale = Boolean(product.compareAtCents && product.compareAtCents > product.priceCents);
+  const isSet = /\bset\b/i.test(product.title) || /\bset\b/i.test(product.productType);
+
   return (
     <article className="group relative flex flex-col">
       <Link href={`/products/${product.slug}`} className="relative block aspect-square overflow-hidden bg-white">
@@ -30,7 +32,7 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             fill
             priority={priority}
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-            className="object-contain scale-[1.08] transition-transform duration-[700ms] ease-out group-hover:scale-[1.15]"
+            className="object-contain p-2 transition-transform duration-[700ms] ease-out group-hover:scale-105"
           />
         ) : null}
         {product.hoverImageUrl && product.hoverImageUrl !== product.imageUrl ? (
@@ -39,12 +41,12 @@ export function ProductCard({ product, priority = false }: { product: ProductCar
             alt=""
             fill
             sizes="(max-width: 640px) 50vw, 25vw"
-            className="object-contain scale-[1.08] opacity-0 transition-all duration-500 group-hover:opacity-100 group-hover:scale-[1.15]"
+            className="object-contain p-2 opacity-0 transition-all duration-500 group-hover:opacity-100 group-hover:scale-105"
           />
         ) : null}
 
         <div className="absolute left-0 top-3 flex flex-col gap-1">
-          {(product.title.toLowerCase().includes("set") || product.productType.toLowerCase().includes("set")) ? (
+          {isSet ? (
             <span className="bg-forest px-2.5 py-1 text-[0.6rem] font-semibold uppercase tracking-[0.18em] text-white">
               Set
             </span>

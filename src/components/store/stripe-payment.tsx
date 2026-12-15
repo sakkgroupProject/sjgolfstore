@@ -30,8 +30,12 @@ function StripePaymentForm({
     setLocalError("");
 
     try {
+      const returnUrl = `${window.location.origin}/checkout/confirmation`;
       const { error, paymentIntent } = await stripe.confirmPayment({
         elements,
+        confirmParams: {
+          return_url: returnUrl,
+        },
         redirect: "if_required",
       });
 
@@ -45,11 +49,17 @@ function StripePaymentForm({
 
       if (paymentIntent && paymentIntent.status === "succeeded") {
         await onSuccess(paymentIntent.id);
+      } else if (paymentIntent && paymentIntent.status === "processing") {
+        const msg = "Your payment is processing. You will receive an order confirmation once it settles.";
+        setLocalError(msg);
+        onError(msg);
+        setIsPending(false);
       } else {
+        setLocalError("Payment requires additional verification. Please try again.");
         setIsPending(false);
       }
-    } catch (err: any) {
-      const msg = err.message || "An unexpected error occurred.";
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "An unexpected error occurred.";
       setLocalError(msg);
       onError(msg);
       setIsPending(false);

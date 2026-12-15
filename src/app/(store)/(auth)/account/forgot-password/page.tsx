@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
 import { ForgotPasswordForm } from "@/components/store/auth-forms";
 
 export const metadata: Metadata = {
@@ -6,14 +8,17 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function ForgotPasswordPage() {
+export default async function ForgotPasswordPage() {
+  const user = await getCurrentUser();
+  if (user) redirect("/account");
+
   return (
     <div className="wrap max-w-md py-16 md:py-24">
       <p className="eyebrow">Account Security</p>
       <h1 className="mt-3 text-4xl">Reset your password</h1>
       <p className="mt-3 text-sm leading-relaxed text-ink-soft">
-        Enter the email on your account and we will generate a one-time reset link. Reset links expire after one hour and
-        can only be used once.
+        Enter the email on your account and we will issue a one-time reset link if an account matches. Reset links expire
+        after one hour and can only be used once.
       </p>
       <div className="mt-8">
         <ForgotPasswordForm />

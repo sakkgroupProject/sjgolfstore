@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { asc, desc, eq } from "drizzle-orm";
+import { asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { categories, inventoryHistory, productOptions, products, variants } from "@/db/schema";
-import { centsToInput, formatDateTime } from "@/lib/format";
+import { centsToInput, formatDateTime, formatMoney } from "@/lib/format";
 import { normalizeOptionValues, normalizeVariantOptions } from "@/lib/variant-options";
 import { ProductForm } from "@/components/admin/product-form";
 import { PageHeader, Panel, Table } from "@/components/admin/ui";
@@ -13,23 +13,27 @@ export const dynamic = "force-dynamic";
 export default async function EditProductPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const productId = Number(id);
+  if (!Number.isInteger(productId) || productId <= 0) notFound();
+
   const rows = await db.select().from(products).where(eq(products.id, productId)).limit(1);
   const product = rows[0];
   if (!product) notFound();
 
-  const [cats, opts, vars, history] = await Promise.all([
+  const [cats, opts, vars] = await Promise.all([
     db.select().from(categories).orderBy(categories.sortOrder),
     db.select().from(productOptions).where(eq(productOptions.productId, productId)).orderBy(asc(productOptions.position)),
     db.select().from(variants).where(eq(variants.productId, productId)).orderBy(asc(variants.position)),
-    db.select().from(inventoryHistory).where(eq(inventoryHistory.variantId, productId)).orderBy(desc(inventoryHistory.id)).limit(8),
   ]);
 
-  const variantHistory = await db
-    .select()
-    .from(inventoryHistory)
-    .where(eq(inventoryHistory.productName, product.title))
-    .orderBy(desc(inventoryHistory.id))
-    .limit(6);
+  const variantIds = vars.map((v) => v.id);
+  const variantHistory = variantIds.length
+    ? await db
+        .select()
+        .from(inventoryHistory)
+        .where(inArray(inventoryHistory.variantId, variantIds))
+        .orderBy(desc(inventoryHistory.id))
+        .limit(12)
+    : [];
 
   const optionDefinitions = opts.map((option) => ({
     name: option.name,
@@ -98,7 +102,7 @@ export default async function EditProductPage({ params }: { params: Promise<{ id
               <tr key={v.id}>
                 <td className="py-2.5 pr-4 font-medium">{v.title}</td>
                 <td className="py-2.5 pr-4 text-xs text-ink-soft">{v.sku}</td>
-                <td className="py-2.5 pr-4">{centsToInput(v.priceCents)}</td>
+                <td className="py-2.5 pr-4">{formatMoney(v.priceCents)}</td>
                 <td className="py-2.5 pr-4">{v.inventoryQty}</td>
                 <td className="py-2.5">{v.inventoryQty === 0 ? "Out of stock" : v.inventoryQty <= 5 ? "Low" : "In stock"}</td>
               </tr>
@@ -126,7 +130,6 @@ export default async function EditProductPage({ params }: { params: Promise<{ id
           ) : (
             <p className="text-sm text-ink-soft">No inventory adjustments recorded for this product yet.</p>
           )}
-          {history.length ? <p className="mt-3 text-xs text-ink-soft">{history.length} audit entries on the first variant.</p> : null}
         </Panel>
       </div>
     </div>

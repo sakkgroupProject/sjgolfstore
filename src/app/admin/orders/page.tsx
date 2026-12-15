@@ -32,14 +32,25 @@ export default async function AdminOrders({
   }
   const where = conditions.length ? and(...conditions) : undefined;
 
-  const rows = await db.select().from(orders).where(where).orderBy(desc(orders.id)).limit(60);
-  const stats = await db
-    .select({
-      count: sql<number>`count(*)::int`,
-      revenue: sql<number>`coalesce(sum(${orders.totalCents}),0)::int`,
-      avg: sql<number>`coalesce(avg(${orders.totalCents}),0)::int`,
-    })
-    .from(orders);
+  const [rows, stats] = await Promise.all([
+    db.select().from(orders).where(where).orderBy(desc(orders.id)).limit(80),
+    db
+      .select({
+        count: sql<number>`count(*)::int`,
+        revenue: sql<number>`coalesce(sum(${orders.totalCents}),0)::int`,
+        avg: sql<number>`coalesce(avg(${orders.totalCents}),0)::int`,
+        unfulfilled: sql<number>`count(*) filter (where ${orders.fulfillmentStatus} = 'unfulfilled')::int`,
+      })
+      .from(orders),
+  ]);
+
+  const tabHref = (nextStatus: string) => {
+    const sp = new URLSearchParams();
+    if (nextStatus) sp.set("status", nextStatus);
+    if (q) sp.set("q", q);
+    const qs = sp.toString();
+    return qs ? `/admin/orders?${qs}` : "/admin/orders";
+  };
 
   return (
     <div>
@@ -49,6 +60,8 @@ export default async function AdminOrders({
         actions={
           <>
             <form className="flex gap-2" action="/admin/orders">
+              {status ? <input type="hidden" name="status" value={status} /> : null}
+              {payment ? <input type="hidden" name="payment" value={payment} /> : null}
               <input name="q" defaultValue={q ?? ""} placeholder="Search order, email, name" className="field py-2 text-sm" />
               <button className="btn btn-light px-4 py-2.5">Search</button>
             </form>
@@ -61,21 +74,29 @@ export default async function AdminOrders({
         <StatCard label="Total orders" value={String(stats[0]?.count ?? 0)} />
         <StatCard label="Revenue" value={formatMoney(Number(stats[0]?.revenue ?? 0))} />
         <StatCard label="Avg order" value={formatMoney(Number(stats[0]?.avg ?? 0))} />
-        <StatCard label="Awaiting fulfillment" value={String(rows.filter((r) => r.fulfillmentStatus === "unfulfilled").length)} accent />
+        <StatCard label="Awaiting fulfillment" value={String(stats[0]?.unfulfilled ?? 0)} accent />
       </div>
 
       <div className="mt-6 flex flex-wrap gap-1.5">
         {TABS.map((t) => (
           <Link
             key={t.key}
-            href={t.key ? `/admin/orders?status=${t.key}` : "/admin/orders"}
+            href={tabHref(t.key)}
             className={`rounded-sm border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.1em] transition ${
-              (status ?? "") === t.key ? "border-forest bg-forest text-white" : "border-[#e2e6e2] bg-white text-ink-soft hover:border-ink"
+              (status ?? "") === t.key && !payment ? "border-forest bg-forest text-white" : "border-[#e2e6e2] bg-white text-ink-soft hover:border-ink"
             }`}
           >
             {t.label}
           </Link>
         ))}
+        <Link
+          href="/admin/orders?payment=refunded"
+          className={`rounded-sm border px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.1em] transition ${
+            payment === "refunded" ? "border-forest bg-forest text-white" : "border-[#e2e6e2] bg-white text-ink-soft hover:border-ink"
+          }`}
+        >
+          Refunded
+        </Link>
       </div>
 
       <div className="mt-4">

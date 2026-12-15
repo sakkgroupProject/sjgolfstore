@@ -30,19 +30,29 @@ export function hashPassword(password: string): string {
 export function verifyPassword(password: string, stored: string): boolean {
   try {
     if (stored.startsWith("v2$")) {
-      const [, nStr, rStr, pStr, saltB64, hashB64] = stored.split("$");
+      const parts = stored.split("$");
+      if (parts.length !== 6) return false;
+      const [, nStr, rStr, pStr, saltB64, hashB64] = parts;
+      const N = Number(nStr);
+      const r = Number(rStr);
+      const p = Number(pStr);
+      if (!Number.isInteger(N) || N < 1024 || !Number.isInteger(r) || r < 1 || !Number.isInteger(p) || p < 1) {
+        return false;
+      }
+      if (!saltB64 || !hashB64) return false;
+      const salt = Buffer.from(saltB64, "base64");
       const expected = Buffer.from(hashB64, "base64");
-      const candidate = scryptSync(password.normalize("NFKC"), Buffer.from(saltB64, "base64"), expected.length, {
-        N: Number(nStr),
-        r: Number(rStr),
-        p: Number(pStr),
-      });
+      if (salt.length < 8 || expected.length < 16) return false;
+      const candidate = scryptSync(password.normalize("NFKC"), salt, expected.length, { N, r, p });
       return candidate.length === expected.length && timingSafeEqual(candidate, expected);
     }
-    const [salt, hash] = stored.split(":");
+    const parts = stored.split(":");
+    if (parts.length !== 2) return false;
+    const [salt, hash] = parts;
     if (!salt || !hash) return false;
     const expected = Buffer.from(hash, "hex");
-    const candidate = scryptSync(password, salt, 64);
+    if (expected.length === 0) return false;
+    const candidate = scryptSync(password.normalize("NFKC"), salt, expected.length);
     return candidate.length === expected.length && timingSafeEqual(candidate, expected);
   } catch {
     return false;
@@ -58,12 +68,23 @@ export function passwordStrength(password: string): { ok: boolean; score: number
   if (/[^A-Za-z0-9]/.test(password)) score += 1;
 
   const common = ["password", "12345678", "qwerty", "golf1234", "letmein", "admin123", "iloveyou"];
-  if (password.length < 8 || common.some((w) => password.toLowerCase().includes(w))) {
-    return { ok: false, score, message: "Use at least 8 characters and avoid common words." };
+  const lower = password.toLowerCase();
+  if (password.length < 8 || common.some((w) => lower === w || lower.startsWith(w))) {
+    return { ok: false, score, message: "Use at least 8 characters and avoid common passwords." };
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return { ok: false, score, message: "Password must contain at least one letter and one number." };
+  }
+  if (score < 3) {
+    return {
+      ok: false,
+      score,
+      message: "Use 8+ chars with a letter, a number, and at least one uppercase letter, symbol, or 12+ characters.",
+    };
   }
   return {
-    ok: score >= 3,
+    ok: true,
     score,
-    message: score >= 4 ? "Strong password" : "Add capitals, numbers or symbols for a stronger password.",
+    message: score >= 4 ? "Strong password" : "Good password",
   };
 }

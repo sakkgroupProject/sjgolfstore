@@ -1,6 +1,18 @@
+import { cache } from "react";
 import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { categories, products, productOptions, variants, type Category, type Product } from "@/db/schema";
+import {
+  categories,
+  productOptions,
+  products,
+  searchSynonyms,
+  variants,
+  type Category,
+  type Product,
+} from "@/db/schema";
+import { PER_PAGE, SORT_OPTIONS } from "@/lib/sort-options";
+
+export { SORT_OPTIONS, PER_PAGE };
 
 export type ProductCardData = {
   id: number;
@@ -43,39 +55,49 @@ export type ProductFilters = {
   perPage?: number;
 };
 
-export const SORT_OPTIONS = [
-  { value: "featured", label: "Featured" },
-  { value: "best-selling", label: "Best Selling" },
-  { value: "price-asc", label: "Price: Low to High" },
-  { value: "price-desc", label: "Price: High to Low" },
-  { value: "newest", label: "Newest" },
-];
-
-export async function getCategories(): Promise<Category[]> {
+export const getCategories = cache(async (): Promise<Category[]> => {
   return db.select().from(categories).where(eq(categories.isActive, true)).orderBy(asc(categories.sortOrder));
-}
+});
 
 export async function getCategoryBySlug(slug: string): Promise<Category | null> {
-  const rows = await db.select().from(categories).where(eq(categories.slug, slug)).limit(1);
+  const rows = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.slug, slug), eq(categories.isActive, true)))
+    .limit(1);
   return rows[0] ?? null;
 }
 
 async function attachVariants(rows: { product: Product; category: Category | null }[]): Promise<ProductCardData[]> {
   const ids = rows.map((r) => r.product.id);
-  const allVariants = ids.length
-    ? await db.select().from(variants).where(inArray(variants.productId, ids)).orderBy(asc(variants.position))
-    : [];
-  const allOptions = ids.length
-    ? await db.select().from(productOptions).where(inArray(productOptions.productId, ids))
-    : [];
+  const [allVariants, allOptions] = ids.length
+    ? await Promise.all([
+        db.select().from(variants).where(inArray(variants.productId, ids)).orderBy(asc(variants.position)),
+        db.select().from(productOptions).where(inArray(productOptions.productId, ids)),
+      ])
+    : [[], []];
+
+  const variantsByProduct = new Map<number, typeof allVariants>();
+  for (const v of allVariants) {
+    const list = variantsByProduct.get(v.productId);
+    if (list) list.push(v);
+    else variantsByProduct.set(v.productId, [v]);
+  }
+  const optionsByProduct = new Map<number, typeof allOptions>();
+  for (const o of allOptions) {
+    const list = optionsByProduct.get(o.productId);
+    if (list) list.push(o);
+    else optionsByProduct.set(o.productId, [o]);
+  }
 
   return rows.map(({ product, category }) => {
-    const pv = allVariants.filter((v) => v.productId === product.id);
+    const pv = variantsByProduct.get(product.id) ?? [];
     const priceCents = pv.length ? Math.min(...pv.map((v) => v.priceCents)) : product.priceCents;
     const compareCandidates = pv.map((v) => v.compareAtCents).filter((c): c is number => typeof c === "number");
     const compareAtCents = compareCandidates.length ? Math.max(...compareCandidates) : product.compareAtCents;
     const totalInventory = pv.reduce((s, v) => s + v.inventoryQty, 0);
-    const opts = allOptions.filter((o) => o.productId === product.id);
+    const anyBackorder = pv.some((v) => v.allowBackorder);
+    const opts = optionsByProduct.get(product.id) ?? [];
     const variantSummary = opts.map((o) => o.name).join(" · ");
     const rating = product.reviewCount ? Math.round((product.ratingSum / product.reviewCount) * 10) / 10 : 0;
     return {
@@ -93,7 +115,7 @@ async function attachVariants(rows: { product: Product; category: Category | nul
       hoverImageUrl: product.images?.[1]?.url ?? "",
       rating,
       reviewCount: product.reviewCount,
-      inStock: pv.length ? totalInventory > 0 : true,
+      inStock: pv.length ? totalInventory > 0 || anyBackorder : true,
       totalInventory,
       tags: product.tags,
       variantSummary,
@@ -104,6 +126,45 @@ async function attachVariants(rows: { product: Product; category: Category | nul
   });
 }
 
+async function expandSearchTerms(rawQuery: string): Promise<string[]> {
+  const cleaned = rawQuery.trim();
+  if (!cleaned) return [];
+  const lower = cleaned.toLowerCase();
+  const terms = new Set<string>([cleaned]);
+
+  try {
+    const synonymRows = await db.select().from(searchSynonyms);
+    for (const row of synonymRows) {
+      const termLower = row.term.toLowerCase();
+      const synsLower = (row.synonyms ?? []).map((s) => s.toLowerCase());
+      if (lower.includes(termLower) || synsLower.some((s) => lower.includes(s))) {
+        terms.add(row.term);
+        for (const s of row.synonyms ?? []) terms.add(s);
+      }
+    }
+  } catch {
+    // Non-fatal if synonym table is unavailable
+  }
+
+  return Array.from(terms).slice(0, 6);
+}
+
+function optionFilterCondition(optionName: string, values: string[]): SQL {
+  const valueList = sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  );
+  return sql`EXISTS (
+    SELECT 1 FROM product_options po
+    WHERE po.product_id = ${products.id}
+      AND lower(po.name) = ${optionName.toLowerCase()}
+      AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements_text(po.values) AS val
+        WHERE val IN (${valueList})
+      )
+  )`;
+}
+
 export async function listProducts(filters: ProductFilters): Promise<{
   items: ProductCardData[];
   total: number;
@@ -111,6 +172,7 @@ export async function listProducts(filters: ProductFilters): Promise<{
   perPage: number;
 }> {
   const conditions: SQL[] = [eq(products.isActive, true)];
+  const effectivePriceSql = sql<number>`COALESCE((SELECT MIN(v.price_cents) FROM variants v WHERE v.product_id = ${products.id}), ${products.priceCents})`;
 
   if (filters.category) {
     const cat = await getCategoryBySlug(filters.category);
@@ -118,78 +180,89 @@ export async function listProducts(filters: ProductFilters): Promise<{
   }
   if (filters.brands?.length) conditions.push(inArray(products.brand, filters.brands));
   if (filters.tags?.length) {
-    conditions.push(sql`${products.tags} && ${sql.raw(`ARRAY[${filters.tags.map((t) => `'${t.replace(/'/g, "")}'`).join(",")}]::text[]`)}`);
+    const cleanTags = filters.tags.map((t) => t.trim()).filter(Boolean);
+    if (cleanTags.length) {
+      const tagLiterals = sql.join(
+        cleanTags.map((t) => sql`${t}`),
+        sql`, `,
+      );
+      conditions.push(sql`${products.tags} && ARRAY[${tagLiterals}]::text[]`);
+    }
   }
-  if (filters.priceMin !== undefined) conditions.push(sql`${products.priceCents} >= ${filters.priceMin}`);
-  if (filters.priceMax !== undefined) conditions.push(sql`${products.priceCents} <= ${filters.priceMax}`);
-  if (filters.onSale) conditions.push(sql`${products.compareAtCents} is not null`);
-  if (filters.q) {
-    const term = `%${filters.q}%`;
-    const like = or(
-      ilike(products.title, term),
-      ilike(products.brand, term),
-      ilike(products.productType, term),
-      ilike(products.shortDescription, term),
-      ilike(products.description, term),
-      sql`array_to_string(${products.tags}, ' ') ilike ${term}`,
+  if (filters.priceMin !== undefined && Number.isFinite(filters.priceMin) && filters.priceMin >= 0) {
+    conditions.push(sql`${effectivePriceSql} >= ${Math.round(filters.priceMin)}`);
+  }
+  if (filters.priceMax !== undefined && Number.isFinite(filters.priceMax) && filters.priceMax >= 0) {
+    conditions.push(sql`${effectivePriceSql} <= ${Math.round(filters.priceMax)}`);
+  }
+  if (filters.onSale) {
+    conditions.push(
+      sql`(EXISTS (SELECT 1 FROM variants v WHERE v.product_id = ${products.id} AND v.compare_at_cents IS NOT NULL AND v.compare_at_cents > v.price_cents) OR (${products.compareAtCents} IS NOT NULL AND ${products.compareAtCents} > ${effectivePriceSql}))`,
     );
-    if (like) conditions.push(like);
+  }
+  if (filters.hands?.length) conditions.push(optionFilterCondition("hand", filters.hands));
+  if (filters.flexes?.length) conditions.push(optionFilterCondition("flex", filters.flexes));
+  if (filters.sizes?.length) conditions.push(optionFilterCondition("size", filters.sizes));
+  if (filters.inStock) {
+    conditions.push(
+      sql`(EXISTS (SELECT 1 FROM variants v WHERE v.product_id = ${products.id} AND (v.inventory_qty > 0 OR v.allow_backorder = true)) OR NOT EXISTS (SELECT 1 FROM variants v WHERE v.product_id = ${products.id}))`,
+    );
+  }
+  if (filters.q) {
+    const searchTerms = await expandSearchTerms(filters.q);
+    const termClauses = searchTerms
+      .map((t) => {
+        const pattern = `%${t}%`;
+        return or(
+          ilike(products.title, pattern),
+          ilike(products.brand, pattern),
+          ilike(products.productType, pattern),
+          ilike(products.shortDescription, pattern),
+          ilike(products.description, pattern),
+          sql`array_to_string(${products.tags}, ' ') ilike ${pattern}`,
+        );
+      })
+      .filter((c): c is SQL => Boolean(c));
+    if (termClauses.length) {
+      const combined = or(...termClauses);
+      if (combined) conditions.push(combined);
+    }
   }
 
-  const page = Math.max(filters.page ?? 1, 1);
-  const perPage = filters.perPage ?? 12;
+  const rawPage = Number(filters.page ?? 1);
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+  const rawPerPage = Number(filters.perPage ?? PER_PAGE);
+  const perPage = Number.isFinite(rawPerPage) && rawPerPage >= 1 ? Math.min(Math.floor(rawPerPage), 48) : PER_PAGE;
+  const offset = (page - 1) * perPage;
 
   const where = and(...conditions);
-  const rows = await db
-    .select({ product: products, category: categories })
-    .from(products)
-    .leftJoin(categories, eq(categories.id, products.categoryId))
-    .where(where)
-    .orderBy(
-      filters.sort === "price-asc"
-        ? asc(products.priceCents)
-        : filters.sort === "price-desc"
-          ? desc(products.priceCents)
-          : filters.sort === "newest"
-            ? desc(products.createdAt)
-            : filters.sort === "best-selling"
-              ? desc(products.unitsSold)
-              : desc(products.isFeatured),
-    )
-    .limit(perPage * 4)
-    .offset(0);
+  const orderCol =
+    filters.sort === "price-asc"
+      ? asc(effectivePriceSql)
+      : filters.sort === "price-desc"
+        ? desc(effectivePriceSql)
+        : filters.sort === "newest"
+          ? desc(products.createdAt)
+          : filters.sort === "best-selling"
+            ? desc(products.unitsSold)
+            : desc(products.isFeatured);
 
-  const countRows = await db.select({ count: sql<number>`count(*)::int` }).from(products).where(where);
-  const ids = rows.map((r) => r.product.id);
-  const optionRows = ids.length
-    ? await db.select().from(productOptions).where(inArray(productOptions.productId, ids))
-    : [];
-  const valuesFor = (productId: number, optionName: string) =>
-    optionRows
-      .filter((o) => o.productId === productId && o.name.toLowerCase() === optionName.toLowerCase())
-      .flatMap((o) => o.values);
-
-  let items = await attachVariants(rows);
-
-  if (filters.hands?.length) {
-    items = items.filter((i) => valuesFor(i.id, "hand").some((v) => filters.hands!.includes(v)));
-  }
-  if (filters.flexes?.length) {
-    items = items.filter((i) => valuesFor(i.id, "flex").some((v) => filters.flexes!.includes(v)));
-  }
-  if (filters.sizes?.length) {
-    items = items.filter((i) => valuesFor(i.id, "size").some((v) => filters.sizes!.includes(v)));
-  }
-  if (filters.inStock) items = items.filter((i) => i.inStock);
-
-  // sort within page where variant-derived values matter
-  if (filters.sort === "price-asc") items.sort((a, b) => a.priceCents - b.priceCents);
-  if (filters.sort === "price-desc") items.sort((a, b) => b.priceCents - a.priceCents);
+  const [countRows, rows] = await Promise.all([
+    db.select({ count: sql<number>`count(*)::int` }).from(products).where(where),
+    db
+      .select({ product: products, category: categories })
+      .from(products)
+      .leftJoin(categories, eq(categories.id, products.categoryId))
+      .where(where)
+      .orderBy(orderCol, desc(products.id))
+      .limit(perPage)
+      .offset(offset),
+  ]);
 
   const total = Number(countRows[0]?.count ?? 0);
-  const start = (page - 1) * perPage;
+  const items = await attachVariants(rows);
 
-  return { items: items.slice(start, start + perPage), total, page, perPage };
+  return { items, total, page, perPage };
 }
 
 export async function getFacets(categorySlug?: string) {
@@ -212,28 +285,26 @@ export async function getFacets(categorySlug?: string) {
     maxPrice = Math.max(maxPrice, row.priceCents);
   }
 
-  const handRows = await db.select({ name: productOptions.name, values: productOptions.values }).from(productOptions);
   const hands = new Set<string>();
   const flexes = new Set<string>();
   const sizes = new Set<string>();
-  const handOptionRows = await db
+  const optionRows = await db
     .select({ productId: productOptions.productId, name: productOptions.name, values: productOptions.values })
     .from(productOptions)
     .innerJoin(products, eq(products.id, productOptions.productId))
     .where(and(...catCondition));
 
-  for (const opt of handOptionRows) {
+  for (const opt of optionRows) {
     if (opt.name.toLowerCase() === "hand") opt.values.forEach((v) => hands.add(v));
     if (opt.name.toLowerCase() === "flex") opt.values.forEach((v) => flexes.add(v));
     if (opt.name.toLowerCase() === "size") opt.values.forEach((v) => sizes.add(v));
   }
-  void handRows;
 
   return {
     brands: Array.from(brandSet).sort(),
     tags: Array.from(tagSet).sort(),
     hands: Array.from(hands),
-    flexes: flexes.size ? Array.from(flexes) : ["Regular", "Stiff", "X-Stiff"],
+    flexes: Array.from(flexes),
     sizes: Array.from(sizes),
     maxPrice: Math.ceil(maxPrice / 100) * 100 || 1000,
   };
@@ -244,7 +315,7 @@ export async function getProductBySlug(slug: string) {
     .select({ product: products, category: categories })
     .from(products)
     .leftJoin(categories, eq(categories.id, products.categoryId))
-    .where(eq(products.slug, slug))
+    .where(and(eq(products.slug, slug), eq(products.isActive, true)))
     .limit(1);
   if (!rows[0]) return null;
   const [opts, vars] = await Promise.all([
@@ -264,7 +335,7 @@ export async function getRelatedProducts(categoryId: number, excludeId: number, 
     .select({ product: products, category: categories })
     .from(products)
     .leftJoin(categories, eq(categories.id, products.categoryId))
-    .where(and(eq(products.categoryId, categoryId), sql`${products.id} <> ${excludeId}`))
+    .where(and(eq(products.categoryId, categoryId), eq(products.isActive, true), sql`${products.id} <> ${excludeId}`))
     .limit(limit);
   return attachVariants(rows);
 }
@@ -277,18 +348,21 @@ export async function searchSuggestions(term: string) {
     .from(products)
     .leftJoin(categories, eq(categories.id, products.categoryId))
     .where(
-      or(
-        ilike(products.title, t),
-        ilike(products.brand, t),
-        ilike(products.productType, t),
-        sql`array_to_string(${products.tags}, ' ') ilike ${t}`,
+      and(
+        eq(products.isActive, true),
+        or(
+          ilike(products.title, t),
+          ilike(products.brand, t),
+          ilike(products.productType, t),
+          sql`array_to_string(${products.tags}, ' ') ilike ${t}`,
+        ),
       ),
     )
     .limit(6);
   const categoryRows = await db
     .select()
     .from(categories)
-    .where(or(ilike(categories.name, t), ilike(categories.description, t)))
+    .where(and(eq(categories.isActive, true), or(ilike(categories.name, t), ilike(categories.description, t))))
     .limit(4);
   return {
     products: await attachVariants(productRows),

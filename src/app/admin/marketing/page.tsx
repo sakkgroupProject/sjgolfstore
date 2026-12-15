@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { discounts, newsletterSubscribers, settings } from "@/db/schema";
 import { formatDate } from "@/lib/format";
@@ -8,10 +8,12 @@ import { saveSettingsAction } from "@/app/actions/admin";
 export const dynamic = "force-dynamic";
 
 export default async function AdminMarketing() {
-  const [subs, tracking, discountRows] = await Promise.all([
+  const [subs, subCountRow, tracking, discountRows, activeDiscountCountRow] = await Promise.all([
     db.select().from(newsletterSubscribers).orderBy(desc(newsletterSubscribers.id)).limit(40),
+    db.select({ v: sql<number>`count(*)::int` }).from(newsletterSubscribers).where(eq(newsletterSubscribers.status, "subscribed")),
     db.select().from(settings).where(eq(settings.group, "analytics")),
     db.select().from(discounts).orderBy(desc(discounts.id)).limit(6),
+    db.select({ v: sql<number>`count(*)::int` }).from(discounts).where(eq(discounts.status, "active")),
   ]);
 
   return (
@@ -23,8 +25,8 @@ export default async function AdminMarketing() {
       />
 
       <div className="grid gap-4 sm:grid-cols-4">
-        <StatCard label="Subscribers" value={String(subs.length)} accent />
-        <StatCard label="Active discounts" value={String(discountRows.filter((d) => d.status === "active").length)} />
+        <StatCard label="Subscribers" value={String(Number(subCountRow[0]?.v ?? 0))} accent />
+        <StatCard label="Active discounts" value={String(Number(activeDiscountCountRow[0]?.v ?? 0))} />
         <StatCard label="GA4" value={tracking.find((t) => t.key === "ga4_id")?.value || "Not set"} />
         <StatCard label="Meta Pixel" value={tracking.find((t) => t.key === "meta_pixel_id")?.value || "Not set"} />
       </div>
@@ -42,7 +44,7 @@ export default async function AdminMarketing() {
             ))}
           </Table>
           <p className="mt-4 text-xs text-ink-soft">
-            Subscribers are synced to the email marketing provider nightly. Unsubscribes are honoured immediately.
+            Showing latest 40 subscribers. Use &ldquo;Export subscribers&rdquo; above to download the full list as CSV.
           </p>
         </Panel>
 
@@ -57,13 +59,6 @@ export default async function AdminMarketing() {
               </Field>
               <button className="btn btn-dark">Save tracking</button>
             </form>
-            <div className="mt-4 border-t border-[#eef1ee] pt-4 text-xs leading-relaxed text-ink-soft">
-              <p className="font-semibold text-ink">Events tracked</p>
-              <p className="mt-1">
-                page_view · view_item · view_item_list · search · add_to_cart · remove_from_cart · view_cart ·
-                begin_checkout · add_payment_info · purchase
-              </p>
-            </div>
           </Panel>
 
           <Panel title="Campaign discounts">
@@ -83,9 +78,4 @@ export default async function AdminMarketing() {
       </div>
     </div>
   );
-}
-
-function sqlGroup(group: string) {
-  const { eq } = require("drizzle-orm") as typeof import("drizzle-orm");
-  return eq(settings.group, group);
 }

@@ -605,6 +605,7 @@ export async function seedDatabase() {
     { slug: "shipping-policy", title: "Shipping Policy", body: "Orders placed before 2 PM ET on a business day are processed the same day.\n\nStandard shipping is $9.99 and free on orders over $100. Express shipping arrives in 2 business days for $24.99. Overnight shipping is available for $44.99.\n\nWe ship to all 50 states. Alaska and Hawaii may require an additional 2-3 business days. International shipping to Canada, the U.K., Australia, Germany and Japan is available at checkout; duties and import taxes are the responsibility of the recipient.\n\nOversized items such as bags, nets and travel covers may ship separately.", seoDescription: "Shipping rates, delivery times and international shipping for SJ Golf Store." },
     { slug: "faq", title: "Frequently Asked Questions", body: "How do I choose the right flex?\nFlex should match your swing speed. Under 75 mph choose Regular, 75-95 mph choose Stiff, above 95 mph choose X-Stiff.\n\nDo you offer club fitting?\nYes. Add a note at checkout or email fitting@sjgolfstore.com and our team will confirm specifications before building.\n\nWhen will my order ship?\nIn-stock items leave our warehouse within one business day. You will receive tracking by email.\n\nCan I change my order?\nContact us within one hour of ordering and we will do our best to update it before it ships.", seoDescription: "Answers about fitting, flex, shipping and returns at SJ Golf Store." },
     { slug: "contact", title: "Contact Us", body: "Our Orlando team answers every message within one business day.\n\nEmail: support@sjgolfstore.com\nPhone: (407) 555-0100\nFitting questions: fitting@sjgolfstore.com\nWholesale: wholesale@sjgolfstore.com\n\nWarehouse (not open to the public)\n2100 Magnum Ave, Suite 120\nOrlando, FL 32809", seoDescription: "Contact SJ Golf Store customer service by email or phone." },
+    { slug: "custom-orders", title: "Custom Bulk & Corporate Orders", body: "Outfit your club, tournament, or corporate outing with custom embroidered caps, buckets, headcovers, and logo golf balls.", seoDescription: "Request a custom bulk quotation from SJ Golf Store." },
   ]);
 
   await db.insert(settings).values([
@@ -687,7 +688,7 @@ export async function seedDatabase() {
   ]);
 
   await db.insert(webhooks).values([
-    { name: "Payment Webhook", endpoint: "/api/webhooks/payments", status: "healthy", lastReceivedAt: new Date(Date.now() - 120000) },
+    { name: "Payment Webhook", endpoint: "/api/webhooks/stripe", status: "healthy", lastReceivedAt: new Date(Date.now() - 120000) },
     { name: "Shipping Webhook", endpoint: "/api/webhooks/shipping", status: "healthy", lastReceivedAt: new Date(Date.now() - 600000) },
     { name: "Tax Sync Webhook", endpoint: "/api/webhooks/tax", status: "failing", lastReceivedAt: new Date(Date.now() - 86400000), failureCount: 2 },
   ]);

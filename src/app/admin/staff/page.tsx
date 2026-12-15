@@ -89,6 +89,16 @@ export default async function AdminStaff() {
               <Field label="Email">
                 <input name="email" type="email" required className="field" />
               </Field>
+              <Field label="Initial password (new user, min 8 chars)">
+                <input
+                  name="password"
+                  type="password"
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="Required when creating a new login"
+                  className="field"
+                />
+              </Field>
               <Field label="Role">
                 <select name="role" className="field">
                   {ROLES.map((r) => (
@@ -111,8 +121,8 @@ export default async function AdminStaff() {
               <button className="btn btn-dark">Create user</button>
             </form>
             <p className="mt-4 text-xs leading-relaxed text-ink-soft">
-              Admin passwords are never visible to other users. Sessions are signed HTTP-only cookies and permission checks
-              run server-side on every request.
+              Supplying an initial password creates a linked login account with role <code>staff</code>. Setting a staff
+              member to disabled revokes admin access immediately across active requests.
             </p>
           </Panel>
         </div>

@@ -1,11 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { saveProductAction } from "@/app/actions/admin";
 import { MediaUploadField } from "./media-upload-field";
-import { ImageKitUploadButton } from "./imagekit-upload";
 import { Field } from "./ui";
 
 type Category = { id: number; name: string };
@@ -61,16 +59,17 @@ function combosOf(options: { name: string; values: string }[]): Record<string, s
 
 function matchesVariantOptions(variant: VariantRow, combo: Record<string, string>): boolean {
   const variantOptions = variant.options ?? {};
-  return Object.keys(variantOptions).length === Object.keys(combo).length &&
-    Object.entries(combo).every(([name, value]) => variantOptions[name] === value);
+  return (
+    Object.keys(variantOptions).length === Object.keys(combo).length &&
+    Object.entries(combo).every(([name, value]) => variantOptions[name] === value)
+  );
 }
 
 export function ProductForm({ categories, values }: { categories: Category[]; values: ProductFormValues }) {
-  const [options, setOptions] = useState(values.options.length ? values.options : []);
-  const [variantEdits, setVariantEdits] = useState<Record<string, { sku?: string; price?: string; stock?: string; imageUrl?: string }>>({});
-  const [primaryProductImage, setPrimaryProductImage] = useState(
-    () => (values.images || "").split(/\r?\n/).map((url) => url.trim()).find(Boolean) ?? "",
+  const [options, setOptions] = useState<{ key: string; name: string; values: string }[]>(() =>
+    values.options.map((o, idx) => ({ key: `opt_${idx}_${o.name}`, name: o.name, values: o.values })),
   );
+  const [variantEdits, setVariantEdits] = useState<Record<string, { sku?: string; price?: string; stock?: string; imageUrl?: string }>>({});
 
   const combos = useMemo(() => combosOf(options), [options]);
 
@@ -143,7 +142,6 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
                 multiple
                 folder="/products"
                 buttonLabel="Upload product images"
-                onUrlsChange={(urls) => setPrimaryProductImage(urls[0] ?? "")}
               />
             </Field>
             <div className="mt-4">
@@ -173,7 +171,7 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
               <h2 className="text-sm font-semibold uppercase tracking-[0.12em]">Options &amp; variants</h2>
               <button
                 type="button"
-                onClick={() => setOptions((o) => [...o, { name: "", values: "" }])}
+                onClick={() => setOptions((o) => [...o, { key: `opt_${Date.now()}_${o.length}`, name: "", values: "" }])}
                 className="btn btn-light px-3 py-1.5 text-[0.65rem]"
               >
                 + Add option
@@ -181,25 +179,25 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
             </div>
 
             <div className="space-y-3">
-              {options.map((opt, i) => (
-                <div key={i} className="grid gap-3 sm:grid-cols-[1fr_1.6fr_auto]">
+              {options.map((opt) => (
+                <div key={opt.key} className="grid gap-3 sm:grid-cols-[1fr_1.6fr_auto]">
                   <input
                     name="optionName"
-                    defaultValue={opt.name}
-                    onChange={(e) => setOptions((o) => o.map((x, xi) => (xi === i ? { ...x, name: e.target.value } : x)))}
+                    value={opt.name}
+                    onChange={(e) => setOptions((o) => o.map((x) => (x.key === opt.key ? { ...x, name: e.target.value } : x)))}
                     placeholder="Option name (Hand)"
                     className="field"
                   />
                   <input
                     name="optionValues"
-                    defaultValue={opt.values}
-                    onChange={(e) => setOptions((o) => o.map((x, xi) => (xi === i ? { ...x, values: e.target.value } : x)))}
+                    value={opt.values}
+                    onChange={(e) => setOptions((o) => o.map((x) => (x.key === opt.key ? { ...x, values: e.target.value } : x)))}
                     placeholder="Comma separated values (Right, Left)"
                     className="field"
                   />
                   <button
                     type="button"
-                    onClick={() => setOptions((o) => o.filter((_, xi) => xi !== i))}
+                    onClick={() => setOptions((o) => o.filter((x) => x.key !== opt.key))}
                     className="btn btn-light px-3 py-2 text-[0.65rem]"
                   >
                     Remove
@@ -219,7 +217,7 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
                   <thead>
                     <tr className="text-left text-[0.62rem] uppercase tracking-[0.14em] text-ink-soft">
                       <th className="py-2 pr-3">Variant</th>
-                      <th className="py-2 pr-3 w-48">Image</th>
+                      <th className="w-48 py-2 pr-3">Image</th>
                       <th className="py-2 pr-3">SKU</th>
                       <th className="py-2 pr-3">Price</th>
                       <th className="py-2 pr-3">Stock</th>
@@ -236,54 +234,52 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
                         ? variantEdits[variantKey].imageUrl
                         : savedImages;
                       return (
-                      <tr key={variantKey}>
-                        <td className="py-2 pr-3 font-medium">{Object.values(combo).join(" / ") || "Default"}</td>
-                        <td className="py-2 pr-3">
-                          <div className="flex gap-2 items-center">
+                        <tr key={variantKey}>
+                          <td className="py-2 pr-3 font-medium">{Object.values(combo).join(" / ") || "Default"}</td>
+                          <td className="py-2 pr-3">
                             <div className="min-w-[12rem]">
                               <MediaUploadField
                                 key={`${variantKey}_${currentImageUrl}`}
                                 name="variantImageUrl"
-                                initialUrls={Array.from(new Set((currentImageUrl || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean))).slice(0, 2)}
+                                initialUrls={Array.from(new Set((currentImageUrl || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean))).slice(0, 2)}
                                 multiple
                                 maxCount={2}
                                 folder="/products"
                                 buttonLabel="Add image"
                                 onUrlsChange={(urls) => {
-                                  const limited = Array.from(new Set(urls.map(s => s.trim()).filter(Boolean))).slice(0, 2);
+                                  const limited = Array.from(new Set(urls.map((s) => s.trim()).filter(Boolean))).slice(0, 2);
                                   setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], imageUrl: limited.join("\n") } }));
                                 }}
                               />
                             </div>
-                          </div>
-                        </td>
-                        <td className="py-2 pr-3">
-                          <input
-                            name="variantSku"
-                            defaultValue={variantEdits[variantKey]?.sku ?? savedVariant?.sku ?? (values.sku ? `${values.sku}-${i + 1}` : "")}
-                            onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], sku: e.target.value } }))}
-                            className="field py-1.5 text-xs"
-                          />
-                        </td>
-                        <td className="py-2 pr-3">
-                          <input
-                            name="variantPrice"
-                            defaultValue={variantEdits[variantKey]?.price ?? savedVariant?.price ?? values.price}
-                            onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], price: e.target.value } }))}
-                            className="field py-1.5 text-xs"
-                            inputMode="decimal"
-                          />
-                        </td>
-                        <td className="py-2 pr-3">
-                          <input
-                            name="variantStock"
-                            defaultValue={variantEdits[variantKey]?.stock ?? String(savedVariant?.stock ?? 10)}
-                            onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], stock: e.target.value } }))}
-                            className="field w-20 py-1.5 text-xs"
-                            inputMode="numeric"
-                          />
-                        </td>
-                      </tr>
+                          </td>
+                          <td className="py-2 pr-3">
+                            <input
+                              name="variantSku"
+                              defaultValue={variantEdits[variantKey]?.sku ?? savedVariant?.sku ?? (values.sku ? `${values.sku}-${i + 1}` : "")}
+                              onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], sku: e.target.value } }))}
+                              className="field py-1.5 text-xs"
+                            />
+                          </td>
+                          <td className="py-2 pr-3">
+                            <input
+                              name="variantPrice"
+                              defaultValue={variantEdits[variantKey]?.price ?? savedVariant?.price ?? values.price}
+                              onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], price: e.target.value } }))}
+                              className="field py-1.5 text-xs"
+                              inputMode="decimal"
+                            />
+                          </td>
+                          <td className="py-2 pr-3">
+                            <input
+                              name="variantStock"
+                              defaultValue={variantEdits[variantKey]?.stock ?? String(savedVariant?.stock ?? 10)}
+                              onChange={(e) => setVariantEdits((v) => ({ ...v, [variantKey]: { ...v[variantKey], stock: e.target.value } }))}
+                              className="field w-20 py-1.5 text-xs"
+                              inputMode="numeric"
+                            />
+                          </td>
+                        </tr>
                       );
                     })}
                   </tbody>
@@ -315,7 +311,7 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
               <input type="checkbox" name="isFeatured" defaultChecked={values.isFeatured} className="size-4 accent-[#14392c]" /> Featured on homepage
             </label>
             <div className="mt-5 flex flex-wrap gap-2">
-              <button className="btn btn-dark flex-1">Save product</button>
+              <button type="submit" className="btn btn-dark flex-1">Save product</button>
               <Link href="/admin/products" className="btn btn-light">Cancel</Link>
             </div>
           </section>
@@ -324,17 +320,11 @@ export function ProductForm({ categories, values }: { categories: Category[]; va
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-[0.12em]">Inventory &amp; shipping</h2>
             <div className="grid gap-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="SKU">
-                  <div className="field flex items-center justify-between bg-paper text-ink-soft">
-                    <span>{values.sku || "Generated when saved"}</span>
-                    {!values.sku ? <span className="text-[0.65rem] uppercase tracking-[0.1em] text-forest">Automatic</span> : null}
-                  </div>
+                <Field label="SKU" hint="Leave blank to auto-generate">
+                  <input name="sku" defaultValue={values.sku} placeholder="Auto-generated" className="field" />
                 </Field>
-                <Field label="Barcode">
-                  <div className="field flex items-center justify-between bg-paper text-ink-soft">
-                    <span>{values.barcode || "Generated when saved"}</span>
-                    {!values.barcode ? <span className="text-[0.65rem] uppercase tracking-[0.1em] text-forest">Automatic</span> : null}
-                  </div>
+                <Field label="Barcode" hint="Leave blank to auto-generate">
+                  <input name="barcode" defaultValue={values.barcode} placeholder="Auto-generated" className="field" />
                 </Field>
               </div>
               <Field label="Weight (grams)">

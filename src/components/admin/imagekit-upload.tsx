@@ -8,6 +8,7 @@ export function ImageKitUploadButton({
   multiple = false,
   appendMode = false,
   folder = "/uploads",
+  endpoint = "/api/upload",
   onUrlsUploaded,
 }: {
   targetName: string;
@@ -15,6 +16,7 @@ export function ImageKitUploadButton({
   multiple?: boolean;
   appendMode?: boolean;
   folder?: string;
+  endpoint?: string;
   onUrlsUploaded?: (urls: string[]) => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -54,7 +56,7 @@ export function ImageKitUploadButton({
         formData.append("file", file);
         formData.append("folder", folder);
 
-        const response = await fetch("/api/upload", {
+        const response = await fetch(endpoint, {
           method: "POST",
           body: formData,
         });

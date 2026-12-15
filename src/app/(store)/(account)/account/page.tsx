@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { addresses, orders } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
@@ -14,9 +14,12 @@ export default async function AccountDashboard() {
   const [recent, spend, addressRows] = await Promise.all([
     db.select().from(orders).where(eq(orders.userId, user.id)).orderBy(desc(orders.id)).limit(4),
     db
-      .select({ total: sql<number>`coalesce(sum(${orders.totalCents}), 0)::int`, count: sql<number>`count(*)::int` })
+      .select({
+        total: sql<number>`coalesce(sum(${orders.totalCents}), 0)::int`,
+        count: sql<number>`count(*)::int`,
+      })
       .from(orders)
-      .where(eq(orders.userId, user.id)),
+      .where(and(eq(orders.userId, user.id), ne(orders.status, "cancelled"), ne(orders.paymentStatus, "refunded"))),
     db.select().from(addresses).where(eq(addresses.userId, user.id)),
   ]);
 
@@ -58,7 +61,7 @@ export default async function AccountDashboard() {
                   </p>
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className="chip">{o.fulfillmentStatus}</span>
+                  <span className="chip">{o.status === "cancelled" ? "cancelled" : o.fulfillmentStatus}</span>
                   <span className="text-sm font-semibold">{formatMoney(o.totalCents)}</span>
                   <Link href={`/account/orders/${o.id}`} className="text-xs font-semibold uppercase tracking-[0.16em] text-forest">
                     View

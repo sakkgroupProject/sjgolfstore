@@ -5,13 +5,15 @@ import Image from "next/image";
 import { useActionState } from "react";
 import { loginAction } from "@/app/actions/auth";
 
+const showDemoHints = process.env.NODE_ENV !== "production";
+
 export function AdminLogin({ signedIn, email }: { signedIn: boolean; email?: string }) {
   const [state, action, pending] = useActionState(loginAction, { ok: false, message: "" });
 
   return (
     <div className="grid min-h-screen place-items-center bg-forest-dark px-4 py-16">
       <div className="w-full max-w-sm">
-        <div className="flex items-center gap-3.5 text-white mb-2">
+        <div className="mb-2 flex items-center gap-3.5 text-white">
           <Image src="/sjgolfstore-logo.png" alt="SJ Golf Logo" width={44} height={44} className="h-11 w-auto object-contain brightness-0 invert" />
           <span className="leading-none">
             <span className="block text-[1rem] font-bold uppercase tracking-[0.2em] text-white">SJ Golf</span>
@@ -32,25 +34,32 @@ export function AdminLogin({ signedIn, email }: { signedIn: boolean; email?: str
           ) : null}
 
           <form action={action} className="mt-5 space-y-4">
+            <input type="hidden" name="redirectTo" value="/admin/dashboard" />
             <div>
-              <label className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">Email</label>
-              <input name="email" type="email" required defaultValue="admin@sjgolfstore.com" className="field" />
+              <label htmlFor="admin-email" className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">
+                Email
+              </label>
+              <input id="admin-email" name="email" type="email" required autoComplete="email" className="field" placeholder="admin@sjgolfstore.com" />
             </div>
             <div>
-              <label className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">Password</label>
-              <input name="password" type="password" required defaultValue="admin123" className="field" />
+              <label htmlFor="admin-password" className="mb-1.5 block text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-ink-soft">
+                Password
+              </label>
+              <input id="admin-password" name="password" type="password" required autoComplete="current-password" className="field" placeholder="••••••••" />
             </div>
-            {state && !state.ok ? <p className="bg-red-50 px-3 py-2 text-xs text-red-700">{state.message}</p> : null}
-            <button disabled={pending} className="btn btn-primary w-full">
+            {state && !state.ok && state.message ? (
+              <p className="bg-red-50 px-3 py-2 text-xs text-red-700">{state.message}</p>
+            ) : null}
+            <button type="submit" disabled={pending} className="btn btn-primary w-full">
               {pending ? "Verifying…" : "Sign in to admin"}
             </button>
           </form>
 
           <div className="mt-5 border-t border-[#eef1ee] pt-4 text-[0.7rem] leading-relaxed text-ink-soft">
-            <p className="font-semibold text-ink">Demo credentials</p>
-            <p className="mt-1">admin@sjgolfstore.com · admin123 (Super Admin)</p>
-            <p>john.smith@example.com · password123 (customer — blocked)</p>
-            <p className="mt-3">
+            {showDemoHints ? (
+              <p className="mb-2">Demo admin email: admin@sjgolfstore.com (see seed.ts for local setup)</p>
+            ) : null}
+            <p>
               <Link href="/" className="underline decoration-line underline-offset-4">
                 ← Return to storefront
               </Link>

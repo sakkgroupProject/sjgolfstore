@@ -1,4 +1,4 @@
-import { asc, desc, sql } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, settings, taxRegions } from "@/db/schema";
 import { formatMoney } from "@/lib/format";
@@ -8,22 +8,27 @@ import { saveSettingsAction, saveTaxRegionAction, toggleTaxRegionAction } from "
 export const dynamic = "force-dynamic";
 
 export default async function AdminTax() {
-  const [regions, taxConfig, byState] = await Promise.all([
+  const [regions, taxConfig, byState, totalSummary] = await Promise.all([
     db.select().from(taxRegions).orderBy(asc(taxRegions.region)),
-    db.select().from(settings).where(eqGroup("tax")),
+    db.select().from(settings).where(eq(settings.group, "tax")),
     db
       .select({
         state: orders.state,
-        collected: sql<number>`sum(${orders.taxCents})::int`,
+        collected: sql<number>`coalesce(sum(${orders.taxCents}), 0)::int`,
         count: sql<number>`count(*)::int`,
       })
       .from(orders)
       .groupBy(orders.state)
       .orderBy(desc(sql`sum(${orders.taxCents})`))
       .limit(10),
+    db
+      .select({
+        totalCollected: sql<number>`coalesce(sum(${orders.taxCents}), 0)::int`,
+      })
+      .from(orders),
   ]);
 
-  const totalCollected = byState.reduce((s, r) => s + Number(r.collected), 0);
+  const totalCollected = Number(totalSummary[0]?.totalCollected ?? 0);
   const provider = taxConfig.find((c) => c.key === "tax_provider")?.value ?? "SJ Tax Service";
 
   return (
@@ -85,8 +90,8 @@ export default async function AdminTax() {
               <button className="btn btn-dark">Save configuration</button>
             </form>
             <p className="mt-4 text-xs leading-relaxed text-ink-soft">
-              Rates are never hard-coded in the storefront. Checkout calls the tax service with the destination address and
-              applies the returned jurisdictional rate.
+              Rates are configured per jurisdiction above (with the store default tax rate as fallback) and calculated
+              server-side at checkout from the shipping destination.
             </p>
           </Panel>
 
@@ -104,8 +109,4 @@ export default async function AdminTax() {
       </div>
     </div>
   );
-}
-
-function eqGroup(group: string) {
-  return sql`${settings.group} = ${group}`;
 }

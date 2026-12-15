@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { SORT_OPTIONS } from "@/lib/sort-options";
 
@@ -28,7 +28,19 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
   const [pending, startTransition] = useTransition();
 
   const current = useMemo(() => new URLSearchParams(params.toString()), [params]);
-  const activeCount = MULTI_KEYS.reduce((n, { key }) => n + (current.getAll(key).length ? 1 : 0), 0) + (current.get("stock") || current.get("priceMax") ? 1 : 0);
+  const urlPriceMin = current.get("priceMin") ?? "";
+  const urlPriceMax = current.get("priceMax") ?? "";
+
+  const [draftMin, setDraftMin] = useState<string | null>(null);
+  const [draftMax, setDraftMax] = useState<string | null>(null);
+  const minVal = draftMin ?? urlPriceMin;
+  const maxVal = draftMax ?? urlPriceMax;
+
+  const activeCount =
+    MULTI_KEYS.reduce((n, { key }) => n + (current.getAll(key).length ? 1 : 0), 0) +
+    (current.get("stock") ? 1 : 0) +
+    (current.get("sale") ? 1 : 0) +
+    (urlPriceMin || urlPriceMax ? 1 : 0);
 
   const apply = (next: URLSearchParams) => {
     next.delete("page");
@@ -55,25 +67,29 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
   };
 
   const setRange = (min: string, max: string) => {
+    setDraftMin(null);
+    setDraftMax(null);
+    if (min === urlPriceMin && max === urlPriceMax) return;
     const next = new URLSearchParams(current.toString());
-    if (min) next.set("priceMin", min);
+    if (min && Number(min) >= 0) next.set("priceMin", min);
     else next.delete("priceMin");
-    if (max) next.set("priceMax", max);
+    if (max && Number(max) >= 0) next.set("priceMax", max);
     else next.delete("priceMax");
     apply(next);
     setOpen(false);
   };
 
   const clearAll = () => {
+    setDraftMin(null);
+    setDraftMax(null);
     const next = new URLSearchParams();
     const sort = current.get("sort");
+    const q = current.get("q");
     if (sort) next.set("sort", sort);
+    if (q) next.set("q", q);
     apply(next);
     setOpen(false);
   };
-
-  const priceMin = current.get("priceMin") ?? "";
-  const priceMax = current.get("priceMax") ?? "";
 
   const body = (
     <div className={`space-y-8 ${pending ? "opacity-60" : ""}`}>
@@ -81,34 +97,41 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
         <div className="flex items-center gap-2">
           <input
             type="number"
+            min={0}
             inputMode="numeric"
             placeholder="$ Min"
-            defaultValue={priceMin}
+            value={minVal}
+            onChange={(e) => setDraftMin(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") setRange(e.currentTarget.value, priceMax);
+              if (e.key === "Enter") setRange(minVal, maxVal);
             }}
-            onBlur={(e) => setRange(e.currentTarget.value, priceMax)}
+            onBlur={() => setRange(minVal, maxVal)}
             className="field py-2 text-sm"
+            aria-label="Minimum price"
           />
           <span className="text-moss">–</span>
           <input
             type="number"
+            min={0}
             inputMode="numeric"
-            placeholder={`$ Max`}
-            defaultValue={priceMax}
+            placeholder="$ Max"
+            value={maxVal}
+            onChange={(e) => setDraftMax(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") setRange(priceMin, e.currentTarget.value);
+              if (e.key === "Enter") setRange(minVal, maxVal);
             }}
-            onBlur={(e) => setRange(priceMin, e.currentTarget.value)}
+            onBlur={() => setRange(minVal, maxVal)}
             className="field py-2 text-sm"
+            aria-label="Maximum price"
           />
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {[["0", "100"], ["100", "300"], ["300", "600"], ["600", String(facets.maxPrice)]].map(([lo, hi]) => (
             <button
-              key={lo}
+              type="button"
+              key={`${lo}-${hi}`}
               onClick={() => setRange(lo, hi)}
-              className={`chip ${current.get("priceMin") === lo ? "border-forest bg-paper" : "hover:border-ink"}`}
+              className={`chip ${urlPriceMin === lo && urlPriceMax === hi ? "border-forest bg-paper" : "hover:border-ink"}`}
             >
               ${lo}–${hi}
             </button>
@@ -117,12 +140,14 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
       </Section>
 
       <Section title="Availability">
-        <Check
-          label="In stock only"
-          checked={current.get("stock") === "1"}
-          onChange={() => toggleSingle("stock", "1")}
-        />
-        <Check label="On sale" checked={current.get("sale") === "1"} onChange={() => toggleSingle("sale", "1")} />
+        <div className="space-y-2">
+          <Check
+            label="In stock only"
+            checked={current.get("stock") === "1"}
+            onChange={() => toggleSingle("stock", "1")}
+          />
+          <Check label="On sale" checked={current.get("sale") === "1"} onChange={() => toggleSingle("sale", "1")} />
+        </div>
       </Section>
 
       {MULTI_KEYS.filter((group) => group.options(facets).length > 0).map((group) => (
@@ -140,7 +165,11 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
         </Section>
       ))}
 
-      <button onClick={clearAll} className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4 hover:text-ink">
+      <button
+        type="button"
+        onClick={clearAll}
+        className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4 hover:text-ink"
+      >
         Clear all filters
       </button>
     </div>
@@ -153,7 +182,7 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
 
       {/* mobile triggers */}
       <div className="flex gap-2 lg:hidden">
-        <button onClick={() => setOpen(true)} className="btn btn-outline flex-1 py-3">
+        <button type="button" onClick={() => setOpen(true)} className="btn btn-outline flex-1 py-3">
           Filter {activeCount ? `(${activeCount})` : ""}
         </button>
         <SortMenu basePath={basePath} query={current.toString()} />
@@ -161,15 +190,15 @@ export function Filters({ facets, basePath }: { facets: Facets; basePath: string
 
       {open ? (
         <div className="fixed inset-0 z-[75] flex lg:hidden">
-          <button aria-label="Close filters" className="absolute inset-0 animate-fade-in bg-ink/45" onClick={() => setOpen(false)} />
+          <button type="button" aria-label="Close filters" className="absolute inset-0 animate-fade-in bg-ink/45" onClick={() => setOpen(false)} />
           <div className="relative ml-auto flex h-full w-full max-w-sm animate-slide-in flex-col bg-white">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <h2 className="text-lg font-semibold">Filter</h2>
-              <button onClick={() => setOpen(false)} aria-label="Close" className="grid size-9 place-items-center text-ink-soft transition hover:text-ink"><CloseIcon /></button>
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="grid size-9 place-items-center text-ink-soft transition hover:text-ink"><CloseIcon /></button>
             </div>
             <div className="flex-1 overflow-y-auto px-5 py-6">{body}</div>
             <div className="border-t border-line p-4">
-              <button onClick={() => setOpen(false)} className="btn btn-primary w-full">
+              <button type="button" onClick={() => setOpen(false)} className="btn btn-primary w-full">
                 Apply Filters
               </button>
             </div>
@@ -231,13 +260,4 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
 /** Desktop sort bar used above the grid. */
 export function SortBar({ children }: { children: React.ReactNode }) {
   return <div className="hidden items-center justify-between gap-4 lg:flex">{children}</div>;
-}
-
-export function FilterStateSync() {
-  const params = useSearchParams();
-  const router = useRouter();
-  useEffect(() => {
-    router.prefetch(window.location.pathname + window.location.search);
-  }, [params, router]);
-  return null;
 }

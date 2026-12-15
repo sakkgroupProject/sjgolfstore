@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getCartLines, computeTotals, getExistingCart } from "@/lib/cart";
+import { getCartLines, computeTotals, DEFAULT_FREE_SHIPPING_THRESHOLD_CENTS, getExistingCart } from "@/lib/cart";
 import { CartClient } from "@/components/store/cart-client";
 
 export const metadata: Metadata = {
@@ -13,7 +13,17 @@ export default async function CartPage() {
   const lines = cart ? await getCartLines(cart.id) : [];
   const totals = cart
     ? await computeTotals({ lines, discountCode: cart.discountCode })
-    : { subtotalCents: 0, discountCents: 0, shippingCents: 0, taxCents: 0, totalCents: 0, itemCount: 0 };
+    : {
+        subtotalCents: 0,
+        discountCents: 0,
+        shippingCents: 0,
+        taxCents: 0,
+        totalCents: 0,
+        itemCount: 0,
+        discountCode: "",
+        discountLabel: "",
+        freeShippingThresholdCents: DEFAULT_FREE_SHIPPING_THRESHOLD_CENTS,
+      };
 
   return (
     <>
@@ -25,7 +35,9 @@ export default async function CartPage() {
       </div>
       <CartClient
         rows={lines}
-        initialCode={cart?.discountCode ?? ""}
+        initialCode={totals.discountCode}
+        discountLabel={totals.discountLabel}
+        freeShippingThresholdCents={totals.freeShippingThresholdCents}
         totals={{
           subtotalCents: totals.subtotalCents,
           discountCents: totals.discountCents,

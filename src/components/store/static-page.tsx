@@ -1,18 +1,28 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { pages } from "@/db/schema";
+import { pages, settings } from "@/db/schema";
 import { ContactForm } from "./contact-form";
 import { QuotationForm } from "./quotation-form";
 
-export async function StaticPageView({ slug }: { slug: string }) {
-  const rows = await db.select().from(pages).where(eq(pages.slug, slug)).limit(1);
-  const page = rows[0];
+type PageRow = {
+  slug: string;
+  title: string;
+  body: string;
+};
+
+export async function StaticPageView({ slug, fallbackPage }: { slug: string; fallbackPage?: PageRow }) {
+  const [rows, settingRows] = await Promise.all([
+    db.select().from(pages).where(and(eq(pages.slug, slug), eq(pages.isPublished, true))).limit(1),
+    db.select().from(settings),
+  ]);
+  const page = rows[0] ?? fallbackPage;
   if (!page) notFound();
 
   const paragraphs = page.body.split("\n\n");
+  const settingMap = Object.fromEntries(settingRows.map((s) => [s.key, s.value]));
+  const storeEmail = settingMap.store_email || "support@sjgolfstore.com";
 
   return (
     <div className="wrap max-w-4xl py-14 md:py-20">
@@ -29,7 +39,7 @@ export async function StaticPageView({ slug }: { slug: string }) {
         <div className="mt-12 border-t border-line pt-10">
           <h2 className="text-2xl">Send us a message</h2>
           <p className="mt-2 text-sm text-ink-soft">
-            Our Miami team answers every enquiry within one business day.
+            Our team answers every enquiry within one business day ({storeEmail}).
           </p>
           <div className="mt-6">
             <ContactForm />
@@ -49,9 +59,9 @@ export async function StaticPageView({ slug }: { slug: string }) {
       ) : null}
       {slug === "custom-orders" ? (
         <div className="mt-12 border-t border-line pt-10">
-          <h2 className="text-2xl">Customized for Clubs or events</h2>
+          <h2 className="text-2xl">Customized for clubs or events</h2>
           <p className="mt-2 text-sm text-ink-soft font-medium">
-            minimum order: 10 sets (same model/color)
+            Minimum order quantities vary by product type (10+ sets for covers/kickback, 50+ for headwear, 100+ for golf balls).
           </p>
           <div className="mt-6">
             <QuotationForm />
@@ -62,9 +72,5 @@ export async function StaticPageView({ slug }: { slug: string }) {
   );
 }
 
-export async function getStaticPage(slug: string) {
-  const rows = await db.select().from(pages).where(eq(pages.slug, slug)).limit(1);
-  return rows[0] ?? null;
-}
-
+import { notFound } from "next/navigation";
 export const staticPageMetadata = (title: string, description: string): Metadata => ({ title, description });

@@ -3,6 +3,9 @@ import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { orderItems, orders, transactions } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
+import { verifyConfirmationToken } from "@/lib/stripe";
+import { finalizeStripeOrderFromIntent } from "@/app/actions/checkout";
 import { formatMoney, formatDate } from "@/lib/format";
 
 export const metadata: Metadata = {
@@ -10,12 +13,31 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function ConfirmationPage({ searchParams }: { searchParams: Promise<{ number?: string }> }) {
-  const { number } = await searchParams;
-  const rows = number ? await db.select().from(orders).where(eq(orders.orderNumber, number)).limit(1) : [];
+export default async function ConfirmationPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ number?: string; token?: string; payment_intent?: string; redirect_status?: string }>;
+}) {
+  const { number, token, payment_intent: paymentIntentId, redirect_status: redirectStatus } = await searchParams;
+
+  let resolvedNumber = number;
+  let resolvedToken = token;
+
+  // Handle redirect return from 3DS / redirect-based Stripe payment methods
+  if (!resolvedNumber && paymentIntentId) {
+    if (redirectStatus === "succeeded" || !redirectStatus) {
+      const finalized = await finalizeStripeOrderFromIntent(paymentIntentId);
+      if (finalized.ok && finalized.orderNumber) {
+        resolvedNumber = finalized.orderNumber;
+        resolvedToken = finalized.confirmationToken;
+      }
+    }
+  }
+
+  const rows = resolvedNumber
+    ? await db.select().from(orders).where(eq(orders.orderNumber, resolvedNumber)).limit(1)
+    : [];
   const order = rows[0];
-  const items = order ? await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)) : [];
-  const tx = order ? await db.select().from(transactions).where(eq(transactions.orderId, order.id)).limit(1) : [];
 
   if (!order) {
     return (
@@ -26,6 +48,34 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
       </div>
     );
   }
+
+  const user = await getCurrentUser();
+  const isOwner = Boolean(user && (order.userId === user.id || user.role === "admin" || user.role === "staff"));
+  const hasValidToken = verifyConfirmationToken(order.orderNumber, order.email, resolvedToken);
+
+  if (!isOwner && !hasValidToken) {
+    return (
+      <div className="wrap py-24 text-center">
+        <h1 className="text-3xl">Verify your order</h1>
+        <p className="mt-3 text-sm text-ink-soft">
+          For your privacy, please sign in or verify your email address to view full details for order {order.orderNumber}.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Link href={`/track-order?number=${encodeURIComponent(order.orderNumber)}`} className="btn btn-primary">
+            Track order with email
+          </Link>
+          <Link href="/account/login" className="btn btn-outline">
+            Sign in
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const [items, tx] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db.select().from(transactions).where(eq(transactions.orderId, order.id)).limit(1),
+  ]);
 
   return (
     <div className="wrap max-w-4xl py-14 md:py-20">
@@ -76,7 +126,7 @@ export default async function ConfirmationPage({ searchParams }: { searchParams:
                 <span>
                   <span className="block font-medium">{i.title}</span>
                   <span className="block text-xs uppercase tracking-wider text-ink-soft">
-                    {i.variantTitle} · Qty {i.quantity}
+                    {i.variantTitle ? `${i.variantTitle} · ` : ""}Qty {i.quantity}
                   </span>
                 </span>
                 <span className="whitespace-nowrap font-medium">{formatMoney(i.totalCents)}</span>

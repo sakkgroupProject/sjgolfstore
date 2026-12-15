@@ -2,10 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   auditLogs,
+  categories,
+  contactEnquiries,
   contentBlocks,
   discounts,
   inventoryHistory,
@@ -26,19 +28,44 @@ import {
   variants,
   webhooks,
   type ProductImage,
+  type UserRow,
 } from "@/db/schema";
+import { getRequestIp, hashPassword, requireStaff } from "@/lib/auth";
+import { stripe } from "@/lib/stripe";
 import { dollarsToCents, slugify } from "@/lib/format";
 
+async function requireAdminActor(permission?: string): Promise<UserRow> {
+  const user = await requireStaff();
+  if (!user) {
+    throw new Error("Unauthorized: admin or staff session required.");
+  }
+  if (permission && user.role !== "admin") {
+    const staffRows = await db
+      .select({ permissions: staffUsers.permissions })
+      .from(staffUsers)
+      .where(eq(staffUsers.email, user.email))
+      .limit(1);
+    const perms = staffRows[0]?.permissions ?? [];
+    if (perms.length && !perms.includes("*") && !perms.includes(permission)) {
+      throw new Error("Forbidden: insufficient permissions.");
+    }
+  }
+  return user;
+}
+
 async function log(actor: string, action: string, resource: string, detail: string) {
-  await db.insert(auditLogs).values({ actor, action, resource, detail });
+  const ip = (await getRequestIp()) || "127.0.0.1";
+  await db.insert(auditLogs).values({ actor, action, resource, detail, ip });
 }
 
 async function nextProductSequence(): Promise<number> {
   const rows = await db.select({ sku: products.sku }).from(products);
-  return rows.reduce((highest, row) => {
-    const match = /^SJ-(\d+)$/i.exec(row.sku);
-    return Math.max(highest, match ? Number(match[1]) : 0);
-  }, 1053) + 1;
+  return (
+    rows.reduce((highest, row) => {
+      const match = /^SJ-(\d+)$/i.exec(row.sku);
+      return Math.max(highest, match ? Number(match[1]) : 0);
+    }, 1053) + 1
+  );
 }
 
 function barcodeForSequence(sequence: number): string {
@@ -50,12 +77,13 @@ function barcodeForSequence(sequence: number): string {
 /* ------------------------- products ------------------------- */
 
 export async function saveProductAction(formData: FormData) {
+  const actor = await requireAdminActor("products.edit");
   const id = Number(formData.get("id") ?? 0);
   const title = String(formData.get("title") ?? "").trim();
   if (!title) return;
 
   const existing = id
-    ? (await db.select({ sku: products.sku, barcode: products.barcode }).from(products).where(eq(products.id, id)).limit(1))[0]
+    ? (await db.select().from(products).where(eq(products.id, id)).limit(1))[0]
     : undefined;
   const generatedSequence = existing ? 0 : await nextProductSequence();
 
@@ -77,19 +105,28 @@ export async function saveProductAction(formData: FormData) {
     .filter((parts) => parts.length === 2)
     .map((parts) => ({ label: parts[0].trim(), value: parts[1].trim() }));
 
+  let slug = slugify(String(formData.get("slug") ?? "").trim() || title) || `product-${Date.now()}`;
+  const slugConflict = await db.select({ id: products.id }).from(products).where(eq(products.slug, slug)).limit(1);
+  if (slugConflict[0] && slugConflict[0].id !== id) {
+    slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
+  }
+
+  const submittedSku = String(formData.get("sku") ?? "").trim();
+  const submittedBarcode = String(formData.get("barcode") ?? "").trim();
+
   const payload = {
     title,
-    slug: String(formData.get("slug") ?? "").trim() || slugify(title),
-    brand: String(formData.get("brand") ?? "SJ Golf"),
+    slug,
+    brand: String(formData.get("brand") ?? "SJ Golf").trim() || "SJ Golf",
     shortDescription: String(formData.get("shortDescription") ?? ""),
     description: String(formData.get("description") ?? ""),
-    categoryId: Number(formData.get("categoryId") ?? 1),
+    categoryId: Math.max(1, Number(formData.get("categoryId") ?? 1) || 1),
     productType: String(formData.get("productType") ?? ""),
-    priceCents: dollarsToCents(String(formData.get("price") ?? "0")),
-    compareAtCents: formData.get("compareAt") ? dollarsToCents(String(formData.get("compareAt"))) : null,
-    costCents: dollarsToCents(String(formData.get("cost") ?? "0")),
-    sku: existing?.sku || `SJ-${generatedSequence}`,
-    barcode: existing?.barcode || barcodeForSequence(generatedSequence),
+    priceCents: Math.max(0, dollarsToCents(String(formData.get("price") ?? "0"))),
+    compareAtCents: formData.get("compareAt") ? Math.max(0, dollarsToCents(String(formData.get("compareAt")))) : null,
+    costCents: Math.max(0, dollarsToCents(String(formData.get("cost") ?? "0"))),
+    sku: submittedSku || existing?.sku || `SJ-${generatedSequence}`,
+    barcode: submittedBarcode || existing?.barcode || barcodeForSequence(generatedSequence),
     tags,
     images,
     videoUrl: String(formData.get("videoUrl") ?? ""),
@@ -98,7 +135,7 @@ export async function saveProductAction(formData: FormData) {
     clubType: String(formData.get("clubType") ?? ""),
     shaft: String(formData.get("shaft") ?? ""),
     loft: String(formData.get("loft") ?? ""),
-    weightGrams: Number(formData.get("weightGrams") ?? 0) || 0,
+    weightGrams: Math.max(0, Number(formData.get("weightGrams") ?? 0) || 0),
     isFeatured: formData.get("isFeatured") === "on",
     isActive: formData.get("isActive") === "on",
     seoTitle: String(formData.get("seoTitle") ?? ""),
@@ -114,87 +151,107 @@ export async function saveProductAction(formData: FormData) {
     productId = inserted[0].id;
   }
 
-  // options + variants
+  // Options + non-destructive variant sync (preserves existing variant IDs where title/SKU matches)
   const optionNames = formData.getAll("optionName").map(String);
   const optionValues = formData.getAll("optionValues").map(String);
   const cleanOptions = optionNames
-    .map((name, i) => ({ name: name.trim(), values: optionValues[i] ? optionValues[i].split(",").map((v) => v.trim()).filter(Boolean) : [] }))
+    .map((name, i) => ({
+      name: name.trim(),
+      values: optionValues[i] ? optionValues[i].split(",").map((v) => v.trim()).filter(Boolean) : [],
+    }))
     .filter((o) => o.name && o.values.length);
 
-  // FETCH EXISTING VARIANTS TO PRESERVE THEIR IMAGES
   const existingVariants = await db.select().from(variants).where(eq(variants.productId, productId));
-
   await db.delete(productOptions).where(eq(productOptions.productId, productId));
-  await db.delete(variants).where(eq(variants.productId, productId));
+
+  const variantSkus = formData.getAll("variantSku").map(String);
+  const variantPrices = formData.getAll("variantPrice").map(String);
+  const variantStock = formData.getAll("variantStock").map(String);
+  const variantImageUrls = formData.getAll("variantImageUrl").map(String);
+
+  const desiredVariants = cleanOptions.length
+    ? cleanOptions
+        .reduce<Record<string, string>[]>(
+          (acc, o) => acc.flatMap((prev) => o.values.map((v) => ({ ...prev, [o.name]: v }))),
+          [{}],
+        )
+        .map((combo, vi) => {
+          const variantTitle = Object.values(combo).join(" / ") || "Standard";
+          const rawVImages = variantImageUrls[vi]
+            ? variantImageUrls[vi].split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+            : [];
+          const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
+          const defaultImages = images.slice(0, 2).map((img) => img.url);
+          const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : existing ? [] : defaultImages;
+          const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
+
+          return {
+            title: variantTitle,
+            sku: variantSkus[vi]?.trim() || `${payload.sku}-${vi + 1}`,
+            priceCents: variantPrices[vi] ? Math.max(0, dollarsToCents(variantPrices[vi])) : payload.priceCents,
+            costCents: payload.costCents,
+            compareAtCents: payload.compareAtCents,
+            options: combo,
+            inventoryQty: Math.max(0, Number(variantStock[vi] ?? 0) || 0),
+            weightGrams: payload.weightGrams,
+            imageUrl: finalImageUrl,
+            variantImages: finalVariantImages,
+            position: vi,
+          };
+        })
+    : [
+        (() => {
+          const rawVImages = variantImageUrls[0]
+            ? variantImageUrls[0].split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+            : [];
+          const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
+          const defaultImages = images.slice(0, 2).map((img) => img.url);
+          const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : existing ? [] : defaultImages;
+          const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
+          return {
+            title: "Standard",
+            sku: variantSkus[0]?.trim() || `${payload.sku}-1`,
+            priceCents: variantPrices[0] ? Math.max(0, dollarsToCents(variantPrices[0])) : payload.priceCents,
+            costCents: payload.costCents,
+            compareAtCents: payload.compareAtCents,
+            options: {} as Record<string, string>,
+            inventoryQty: Math.max(0, Number(variantStock[0] ?? 10) || 0),
+            weightGrams: payload.weightGrams,
+            imageUrl: finalImageUrl,
+            variantImages: finalVariantImages,
+            position: 0,
+          };
+        })(),
+      ];
 
   if (cleanOptions.length) {
     await db.insert(productOptions).values(
       cleanOptions.map((o, i) => ({ productId, name: o.name, values: o.values, position: i })),
     );
-    const combos = cleanOptions.reduce<Record<string, string>[]>(
-      (acc, o) => acc.flatMap((prev) => o.values.map((v) => ({ ...prev, [o.name]: v }))),
-      [{}],
-    );
-    const variantSkus = formData.getAll("variantSku").map(String);
-    const variantPrices = formData.getAll("variantPrice").map(String);
-    const variantStock = formData.getAll("variantStock").map(String);
-    const variantImageUrls = formData.getAll("variantImageUrl").map(String);
-
-    await db.insert(variants).values(
-      combos.map((combo, vi) => {
-        const variantTitle = Object.values(combo).join(" / ") || "Standard";
-        
-        const rawVImages = variantImageUrls[vi] ? variantImageUrls[vi].split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-        const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
-
-        const defaultImages = images.slice(0, 2).map((img) => img.url);
-        const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : defaultImages;
-        const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
-
-        return {
-          productId,
-          title: variantTitle,
-          sku: variantSkus[vi] || `${payload.sku}-${vi + 1}`,
-          priceCents: variantPrices[vi] ? dollarsToCents(variantPrices[vi]) : payload.priceCents,
-          costCents: payload.costCents,
-          compareAtCents: payload.compareAtCents,
-          options: combo,
-          inventoryQty: Number(variantStock[vi] ?? 0) || 0,
-          weightGrams: payload.weightGrams,
-          imageUrl: finalImageUrl,
-          variantImages: finalVariantImages,
-          position: vi,
-        };
-      }),
-    );
-  } else {
-    const variantSkus = formData.getAll("variantSku").map(String);
-    const variantPrices = formData.getAll("variantPrice").map(String);
-    const variantStock = formData.getAll("variantStock").map(String);
-    const variantImageUrls = formData.getAll("variantImageUrl").map(String);
-    const rawVImages = variantImageUrls[0] ? variantImageUrls[0].split(/\r?\n/).map(s => s.trim()).filter(Boolean) : [];
-    const uniqueVImages = Array.from(new Set(rawVImages)).slice(0, 2);
-    const defaultImages = images.slice(0, 2).map((img) => img.url);
-        const finalVariantImages = uniqueVImages.length > 0 ? uniqueVImages : defaultImages;
-    const finalImageUrl = finalVariantImages[0] || images[0]?.url || "";
-
-    await db.insert(variants).values({
-      productId,
-      title: "Standard",
-      sku: variantSkus[0] || `${payload.sku}-1`,
-      priceCents: variantPrices[0] ? dollarsToCents(variantPrices[0]) : payload.priceCents,
-      costCents: payload.costCents,
-      compareAtCents: payload.compareAtCents,
-      options: {},
-      inventoryQty: Number(variantStock[0] ?? 10) || 0,
-      weightGrams: payload.weightGrams,
-      imageUrl: finalImageUrl,
-      variantImages: finalVariantImages,
-      position: 0,
-    });
   }
 
-  await log("admin", id ? "Updated Product" : "Created Product", title, `Price: $${(payload.priceCents / 100).toFixed(2)}`);
+  const matchedExistingIds = new Set<number>();
+  for (const desired of desiredVariants) {
+    const match = existingVariants.find(
+      (ev) => !matchedExistingIds.has(ev.id) && (ev.sku === desired.sku || ev.title === desired.title),
+    );
+    if (match) {
+      matchedExistingIds.add(match.id);
+      await db
+        .update(variants)
+        .set({ ...desired, allowBackorder: match.allowBackorder, barcode: match.barcode })
+        .where(eq(variants.id, match.id));
+    } else {
+      await db.insert(variants).values({ ...desired, productId });
+    }
+  }
+
+  const obsoleteIds = existingVariants.filter((ev) => !matchedExistingIds.has(ev.id)).map((ev) => ev.id);
+  if (obsoleteIds.length) {
+    await db.delete(variants).where(inArray(variants.id, obsoleteIds));
+  }
+
+  await log(actor.email, id ? "Updated Product" : "Created Product", title, `Price: $${(payload.priceCents / 100).toFixed(2)}`);
   revalidatePath("/admin/products");
   revalidatePath(`/products/${payload.slug}`);
   revalidatePath("/", "layout");
@@ -202,35 +259,44 @@ export async function saveProductAction(formData: FormData) {
 }
 
 export async function deleteProductAction(formData: FormData) {
+  const actor = await requireAdminActor("products.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+
   await db.delete(variants).where(eq(variants.productId, id));
   await db.delete(productOptions).where(eq(productOptions.productId, id));
   await db.delete(products).where(eq(products.id, id));
-  await log("admin", "Deleted Product", `#${id}`, "Product and variants removed");
+  await log(actor.email, "Deleted Product", `#${id}`, "Product and variants removed");
   revalidatePath("/admin/products");
   redirect("/admin/products");
 }
 
 export async function toggleProductAction(formData: FormData) {
+  const actor = await requireAdminActor("products.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const next = formData.get("next") === "1";
   await db.update(products).set({ isActive: next }).where(eq(products.id, id));
+  await log(actor.email, next ? "Published Product" : "Unpublished Product", `#${id}`, "");
   revalidatePath("/admin/products");
 }
 
 export async function duplicateProductAction(formData: FormData) {
+  const actor = await requireAdminActor("products.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const rows = await db.select().from(products).where(eq(products.id, id)).limit(1);
   if (!rows[0]) return;
   const source = rows[0];
+  const suffix = Date.now().toString(36).slice(-4);
   const inserted = await db
     .insert(products)
     .values({
       ...source,
       id: undefined as unknown as number,
       title: `${source.title} (Copy)`,
-      slug: `${source.slug}-copy-${Date.now().toString().slice(-4)}`,
-      sku: `${source.sku}-C`,
+      slug: `${source.slug}-copy-${suffix}`,
+      sku: `${source.sku}-C${suffix.toUpperCase()}`,
       isActive: false,
     })
     .returning();
@@ -241,20 +307,61 @@ export async function duplicateProductAction(formData: FormData) {
   ]);
   if (srcVariants.length) {
     await db.insert(variants).values(
-      srcVariants.map((v) => ({ ...v, id: undefined as unknown as number, productId: newId, sku: `${v.sku}-C` })),
+      srcVariants.map((v) => ({
+        ...v,
+        id: undefined as unknown as number,
+        productId: newId,
+        sku: `${v.sku}-C${suffix.toUpperCase()}`,
+      })),
     );
   }
   if (srcOptions.length) {
     await db.insert(productOptions).values(srcOptions.map((o) => ({ ...o, id: undefined as unknown as number, productId: newId })));
   }
+  await log(actor.email, "Duplicated Product", source.title, `New product #${newId}`);
   revalidatePath("/admin/products");
+}
+
+/* ------------------------- collections ------------------------- */
+
+export async function saveCategoryAction(formData: FormData) {
+  const actor = await requireAdminActor("products.edit");
+  const id = Number(formData.get("id") ?? 0);
+  const name = String(formData.get("name") ?? "").trim();
+  if (!name) return;
+
+  const slug = slugify(String(formData.get("slug") ?? "").trim() || name);
+  const payload = {
+    name,
+    slug,
+    tagline: String(formData.get("tagline") ?? ""),
+    description: String(formData.get("description") ?? ""),
+    imageUrl: String(formData.get("imageUrl") ?? ""),
+    sortOrder: Number(formData.get("sortOrder") ?? 0) || 0,
+    seoTitle: String(formData.get("seoTitle") ?? ""),
+    seoDescription: String(formData.get("seoDescription") ?? ""),
+    isActive: formData.get("isActive") === "on",
+  };
+
+  if (id > 0) {
+    await db.update(categories).set(payload).where(eq(categories.id, id));
+  } else {
+    await db.insert(categories).values(payload).onConflictDoNothing();
+  }
+  await log(actor.email, id > 0 ? "Updated Collection" : "Created Collection", name, slug);
+  revalidatePath("/admin/collections");
+  revalidatePath("/admin/seo");
+  revalidatePath("/", "layout");
 }
 
 /* ------------------------- inventory ------------------------- */
 
 export async function adjustInventoryAction(formData: FormData) {
+  const actor = await requireAdminActor("inventory.edit");
   const variantId = Number(formData.get("variantId"));
   const delta = Number(formData.get("delta") ?? 0);
+  if (!Number.isInteger(variantId) || variantId <= 0 || !Number.isInteger(delta) || delta === 0) return;
+
   const reason = String(formData.get("reason") ?? "Manual adjustment");
   const notes = String(formData.get("notes") ?? "");
   const rows = await db.select().from(variants).where(eq(variants.id, variantId)).limit(1);
@@ -273,17 +380,20 @@ export async function adjustInventoryAction(formData: FormData) {
     newQty: next,
     adjustment: delta,
     reason,
-    actor: "admin",
+    actor: actor.email,
     notes,
   });
-  await log("admin", "Adjusted Inventory", `${productRow[0]?.title ?? ""} · ${variant.sku}`, `${previous} → ${next}`);
+  await log(actor.email, "Adjusted Inventory", `${productRow[0]?.title ?? ""} · ${variant.sku}`, `${previous} → ${next}`);
   revalidatePath("/admin/inventory");
 }
 
 /* ------------------------- orders ------------------------- */
 
 export async function updateOrderFulfillmentAction(formData: FormData) {
+  const actor = await requireAdminActor("orders.edit");
   const orderId = Number(formData.get("orderId"));
+  if (!Number.isInteger(orderId) || orderId <= 0) return;
+
   const fulfillmentStatus = String(formData.get("fulfillmentStatus") ?? "processing");
   const carrier = String(formData.get("carrier") ?? "");
   const trackingNumber = String(formData.get("trackingNumber") ?? "");
@@ -300,72 +410,119 @@ export async function updateOrderFulfillmentAction(formData: FormData) {
     orderId,
     type: "fulfillment",
     message: trackingNumber ? `Shipped via ${carrier} · ${trackingNumber}` : `Fulfillment updated to ${fulfillmentStatus}`,
-    actor: "admin",
+    actor: actor.email,
   });
-  await log("admin", "Updated Order", `#${orderId}`, `Fulfillment: ${fulfillmentStatus}`);
+  await log(actor.email, "Updated Order", `#${orderId}`, `Fulfillment: ${fulfillmentStatus}`);
   revalidatePath(`/admin/orders/${orderId}`);
   revalidatePath("/admin/orders");
 }
 
 export async function refundOrderAction(formData: FormData) {
+  const actor = await requireAdminActor("orders.refund");
   const orderId = Number(formData.get("orderId"));
   const amount = dollarsToCents(String(formData.get("amount") ?? "0"));
   const reason = String(formData.get("reason") ?? "Customer return");
+
+  if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(amount) || amount <= 0) {
+    return;
+  }
+
   const rows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   const order = rows[0];
   if (!order) return;
+
+  const orderTx = await db.select().from(transactions).where(eq(transactions.orderId, orderId));
+  const totalRefundedSoFar = orderTx
+    .filter((t) => t.type === "refund" && t.status === "success")
+    .reduce((sum, t) => sum + t.amountCents, 0);
+
+  const remainingRefundable = Math.max(order.totalCents - totalRefundedSoFar, 0);
+  if (amount > remainingRefundable) {
+    throw new Error(`Refund amount exceeds remaining refundable balance ($${(remainingRefundable / 100).toFixed(2)}).`);
+  }
+
+  const saleTx = orderTx.find((t) => t.type === "sale" && t.status === "success");
+  let provider = saleTx?.provider || "SJ Pay";
+  let providerTxId = `rfnd_${Date.now().toString(36)}`;
+
+  if (saleTx?.provider === "Stripe" && saleTx.providerTxId) {
+    if (!stripe) {
+      throw new Error("Stripe is not configured on the server; cannot issue live refund.");
+    }
+    const stripeRefund = await stripe.refunds.create({
+      payment_intent: saleTx.providerTxId,
+      amount,
+      reason: "requested_by_customer",
+      metadata: { orderId: String(order.id), orderNumber: order.orderNumber, adminReason: reason },
+    });
+    provider = "Stripe";
+    providerTxId = stripeRefund.id;
+  }
+
+  const newTotalRefunded = totalRefundedSoFar + amount;
+  const isFullRefund = newTotalRefunded >= order.totalCents;
+
   await db.insert(transactions).values({
     orderId,
-    provider: "SJ Pay",
-    providerTxId: `rfnd_${Date.now().toString(36)}`,
+    provider,
+    providerTxId,
     type: "refund",
     amountCents: amount,
     status: "success",
+    cardBrand: saleTx?.cardBrand ?? "Card",
+    last4: saleTx?.last4 ?? "••••",
   });
   await db
     .update(orders)
     .set({
-      paymentStatus: amount >= order.totalCents ? "refunded" : "partially_refunded",
-      status: amount >= order.totalCents ? "refunded" : order.status,
-      fulfillmentStatus: amount >= order.totalCents ? "cancelled" : order.fulfillmentStatus,
+      paymentStatus: isFullRefund ? "refunded" : "partially_refunded",
+      status: isFullRefund ? "refunded" : order.status,
+      fulfillmentStatus: isFullRefund ? "cancelled" : order.fulfillmentStatus,
     })
     .where(eq(orders.id, orderId));
   await db.insert(orderEvents).values({
     orderId,
     type: "refund",
-    message: `Refunded $${(amount / 100).toFixed(2)} — ${reason}`,
-    actor: "admin",
+    message: `Refunded $${(amount / 100).toFixed(2)} via ${provider} — ${reason}`,
+    actor: actor.email,
   });
   await db.insert(notifications).values({
     type: "refund",
     title: `Refund processed on ${order.orderNumber}`,
-    body: `$${(amount / 100).toFixed(2)} — ${reason}`,
+    body: `$${(amount / 100).toFixed(2)} (${provider}) — ${reason}`,
     href: `/admin/orders/${orderId}`,
   });
-  await log("admin", "Processed Refund", order.orderNumber, `$${(amount / 100).toFixed(2)} — ${reason}`);
+  await log(actor.email, "Processed Refund", order.orderNumber, `$${(amount / 100).toFixed(2)} via ${provider} — ${reason}`);
   revalidatePath(`/admin/orders/${orderId}`);
   revalidatePath("/admin/payments");
+  revalidatePath("/admin/orders");
 }
 
 /* ------------------------- discounts ------------------------- */
 
 export async function saveDiscountAction(formData: FormData) {
+  const actor = await requireAdminActor("discounts.edit");
   const code = String(formData.get("code") ?? "").toUpperCase().trim();
   if (!code) return;
   const type = String(formData.get("type") ?? "percentage");
   const starts = String(formData.get("startsAt") ?? "");
   const ends = String(formData.get("endsAt") ?? "");
+  const rawPct = Number(formData.get("value") ?? 0);
+  const parsedValue = type === "percentage"
+    ? (Number.isFinite(rawPct) ? Math.min(100, Math.max(0, Math.round(rawPct))) : 0)
+    : Math.max(0, dollarsToCents(String(formData.get("value") ?? "0")));
+
   const values = {
     code,
     description: String(formData.get("description") ?? ""),
     type,
-    value: type === "percentage" ? Number(formData.get("value") ?? 0) : dollarsToCents(String(formData.get("value") ?? "0")),
-    minSubtotalCents: dollarsToCents(String(formData.get("minSubtotal") ?? "0")),
-    buyQuantity: Number(formData.get("buyQuantity") ?? 0) || 0,
-    getQuantity: Number(formData.get("getQuantity") ?? 0) || 0,
+    value: parsedValue,
+    minSubtotalCents: Math.max(0, dollarsToCents(String(formData.get("minSubtotal") ?? "0"))),
+    buyQuantity: Math.max(0, Number(formData.get("buyQuantity") ?? 0) || 0),
+    getQuantity: Math.max(0, Number(formData.get("getQuantity") ?? 0) || 0),
     appliesTo: String(formData.get("appliesTo") ?? "all"),
-    appliesToRef: String(formData.get("appliesToRef") ?? ""),
-    usageLimit: Number(formData.get("usageLimit") ?? 0) || 0,
+    appliesToRef: String(formData.get("appliesToRef") ?? "").trim(),
+    usageLimit: Math.max(0, Number(formData.get("usageLimit") ?? 0) || 0),
     status: String(formData.get("status") ?? "active"),
     startsAt: starts ? new Date(starts) : null,
     endsAt: ends ? new Date(ends) : null,
@@ -373,27 +530,39 @@ export async function saveDiscountAction(formData: FormData) {
   const existing = await db.select().from(discounts).where(eq(discounts.code, code)).limit(1);
   if (existing[0]) await db.update(discounts).set(values).where(eq(discounts.id, existing[0].id));
   else await db.insert(discounts).values(values);
-  await log("admin", "Saved Discount", code, `${type} · ${values.status}`);
+  await log(actor.email, "Saved Discount", code, `${type} · ${values.status}`);
   revalidatePath("/admin/discounts");
 }
 
 export async function toggleDiscountAction(formData: FormData) {
+  const actor = await requireAdminActor("discounts.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const next = String(formData.get("next") ?? "active");
   await db.update(discounts).set({ status: next }).where(eq(discounts.id, id));
+  await log(actor.email, "Toggled Discount", `#${id}`, next);
   revalidatePath("/admin/discounts");
 }
 
 export async function deleteDiscountAction(formData: FormData) {
-  await db.delete(discounts).where(eq(discounts.id, Number(formData.get("id"))));
+  const actor = await requireAdminActor("discounts.edit");
+  const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await db.delete(discounts).where(eq(discounts.id, id));
+  await log(actor.email, "Deleted Discount", `#${id}`, "");
   revalidatePath("/admin/discounts");
 }
 
 /* ------------------------- content / settings ------------------------- */
 
 export async function saveContentAction(formData: FormData) {
+  const actor = await requireAdminActor("content.edit");
   const key = String(formData.get("key") ?? "");
   if (!key) return;
+  const intent = String(formData.get("intent") ?? "");
+  const isPublished =
+    intent === "draft" ? false : intent === "publish" ? true : formData.get("isPublished") === "on";
+
   await db
     .update(contentBlocks)
     .set({
@@ -414,16 +583,18 @@ export async function saveContentAction(formData: FormData) {
         item3Title: String(formData.get("item3Title") ?? ""),
         item3Body: String(formData.get("item3Body") ?? ""),
       },
-      isPublished: formData.get("isPublished") === "on",
+      isPublished,
     })
     .where(eq(contentBlocks.key, key));
-  await log("admin", "Published Content", key, "Homepage section updated");
+  await log(actor.email, "Published Content", key, isPublished ? "Published" : "Saved as draft");
   revalidatePath("/", "layout");
   revalidatePath("/admin/content");
 }
 
 export async function savePageAction(formData: FormData) {
+  const actor = await requireAdminActor("content.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   await db
     .update(pages)
     .set({
@@ -434,125 +605,230 @@ export async function savePageAction(formData: FormData) {
       updatedAt: new Date(),
     })
     .where(eq(pages.id, id));
-  await log("admin", "Updated Page", String(formData.get("title") ?? id), "Page content saved");
+  await log(actor.email, "Updated Page", String(formData.get("title") ?? id), "Page content saved");
   revalidatePath("/admin/content");
+  revalidatePath("/admin/seo");
   revalidatePath("/", "layout");
 }
 
 export async function saveSettingsAction(formData: FormData) {
+  const actor = await requireAdminActor("settings.edit");
   const entries = Array.from(formData.entries()).filter(([k]) => k.startsWith("setting__"));
   for (const [key, value] of entries) {
     const settingKey = key.replace("setting__", "");
-    await db.update(settings).set({ value: String(value) }).where(eq(settings.key, settingKey));
+    await db
+      .insert(settings)
+      .values({ key: settingKey, value: String(value), group: "store", label: settingKey })
+      .onConflictDoUpdate({
+        target: settings.key,
+        set: { value: String(value) },
+      });
   }
-  await log("admin", "Updated Settings", "Store settings", `${entries.length} values saved`);
+  await log(actor.email, "Updated Settings", "Store settings", `${entries.length} values saved`);
   revalidatePath("/admin/settings");
+  revalidatePath("/admin/seo");
+  revalidatePath("/admin/marketing");
   revalidatePath("/", "layout");
 }
 
 export async function saveTaxRegionAction(formData: FormData) {
-  const region = String(formData.get("region") ?? "").toUpperCase();
+  const actor = await requireAdminActor("tax.edit");
+  const region = String(formData.get("region") ?? "").trim().toUpperCase();
   if (!region) return;
+  const rateNum = Number(formData.get("rate") ?? 0);
+  const rateBps = Number.isFinite(rateNum) && rateNum >= 0 ? Math.round(rateNum * 100) : 0;
   await db
     .insert(taxRegions)
-    .values({ region, label: String(formData.get("label") ?? region), rateBps: Math.round(Number(formData.get("rate") ?? 0) * 100) })
+    .values({ region, label: String(formData.get("label") ?? region), rateBps })
     .onConflictDoNothing();
+  await log(actor.email, "Added Tax Region", region, `${(rateBps / 100).toFixed(2)}%`);
   revalidatePath("/admin/tax");
 }
 
 export async function toggleTaxRegionAction(formData: FormData) {
+  const actor = await requireAdminActor("tax.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const next = formData.get("next") === "1";
   await db.update(taxRegions).set({ isActive: next }).where(eq(taxRegions.id, id));
+  await log(actor.email, "Toggled Tax Region", `#${id}`, next ? "active" : "inactive");
   revalidatePath("/admin/tax");
 }
 
 export async function saveShippingRateAction(formData: FormData) {
+  const actor = await requireAdminActor("shipping.edit");
   const zoneId = Number(formData.get("zoneId"));
   const name = String(formData.get("name") ?? "").trim();
-  if (!name || !zoneId) return;
+  if (!name || !Number.isInteger(zoneId) || zoneId <= 0) return;
   await db.insert(shippingRates).values({
     zoneId,
     name,
     description: String(formData.get("description") ?? ""),
     type: String(formData.get("type") ?? "flat"),
-    priceCents: dollarsToCents(String(formData.get("price") ?? "0")),
-    freeOverCents: formData.get("freeOver") ? dollarsToCents(String(formData.get("freeOver"))) : null,
+    priceCents: Math.max(0, dollarsToCents(String(formData.get("price") ?? "0"))),
+    freeOverCents: formData.get("freeOver") ? Math.max(0, dollarsToCents(String(formData.get("freeOver")))) : null,
     transitDays: String(formData.get("transitDays") ?? "3-7 business days"),
   });
+  await log(actor.email, "Created Shipping Rate", name, `Zone #${zoneId}`);
   revalidatePath("/admin/shipping");
 }
 
 export async function toggleShippingRateAction(formData: FormData) {
+  const actor = await requireAdminActor("shipping.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   await db.update(shippingRates).set({ isActive: formData.get("next") === "1" }).where(eq(shippingRates.id, id));
+  await log(actor.email, "Toggled Shipping Rate", `#${id}`, "");
   revalidatePath("/admin/shipping");
 }
 
 export async function deleteShippingRateAction(formData: FormData) {
-  await db.delete(shippingRates).where(eq(shippingRates.id, Number(formData.get("id"))));
+  const actor = await requireAdminActor("shipping.edit");
+  const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await db.delete(shippingRates).where(eq(shippingRates.id, id));
+  await log(actor.email, "Deleted Shipping Rate", `#${id}`, "");
   revalidatePath("/admin/shipping");
 }
 
 export async function saveZoneAction(formData: FormData) {
+  const actor = await requireAdminActor("shipping.edit");
   const name = String(formData.get("name") ?? "").trim();
   if (!name) return;
-  await db.insert(shippingZones).values({ name, countries: String(formData.get("countries") ?? "").split(",").map((c) => c.trim()).filter(Boolean) });
+  await db.insert(shippingZones).values({
+    name,
+    countries: String(formData.get("countries") ?? "")
+      .split(",")
+      .map((c) => c.trim())
+      .filter(Boolean),
+  });
+  await log(actor.email, "Created Shipping Zone", name, "");
   revalidatePath("/admin/shipping");
 }
 
-/* ------------------------- people ------------------------- */
+/* ------------------------- people & enquiries ------------------------- */
 
 export async function saveStaffAction(formData: FormData) {
+  const actor = await requireAdminActor("staff.edit");
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").toLowerCase().trim();
+  const initialPassword = String(formData.get("password") ?? "");
   if (!name || !email) return;
+
+  const role = String(formData.get("role") ?? "Order Manager");
+  const permissions = formData.getAll("permissions").map(String);
+  const twoFactorEnabled = formData.get("twoFactorEnabled") === "on";
+
   await db
     .insert(staffUsers)
-    .values({
-      name,
-      email,
-      role: String(formData.get("role") ?? "Order Manager"),
-      permissions: formData.getAll("permissions").map(String),
-      twoFactorEnabled: formData.get("twoFactorEnabled") === "on",
-    })
+    .values({ name, email, role, permissions, twoFactorEnabled })
     .onConflictDoNothing();
-  await log("admin", "Created Staff User", name, String(formData.get("role") ?? ""));
+
+  // Also provision or elevate the user login account so staff can sign in
+  const existingUser = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (existingUser[0]) {
+    if (existingUser[0].role === "customer") {
+      await db.update(users).set({ role: "staff" }).where(eq(users.id, existingUser[0].id));
+    }
+  } else if (initialPassword.length >= 8) {
+    const [firstName, ...rest] = name.split(/\s+/);
+    await db.insert(users).values({
+      email,
+      passwordHash: hashPassword(initialPassword),
+      firstName: firstName || name,
+      lastName: rest.join(" "),
+      role: "staff",
+      status: "active",
+      passwordChangedAt: new Date(),
+    });
+  }
+
+  await log(actor.email, "Created Staff User", name, role);
   revalidatePath("/admin/staff");
 }
 
 export async function updateStaffStatusAction(formData: FormData) {
+  const actor = await requireAdminActor("staff.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const next = String(formData.get("next") ?? "active");
+  const rows = await db.select().from(staffUsers).where(eq(staffUsers.id, id)).limit(1);
+  if (!rows[0]) return;
+  if (rows[0].email === actor.email && next !== "active") {
+    throw new Error("You cannot disable your own staff account.");
+  }
   await db.update(staffUsers).set({ status: next }).where(eq(staffUsers.id, id));
+  await db.update(users).set({ status: next }).where(and(eq(users.email, rows[0].email), eq(users.role, "staff")));
+  await log(actor.email, "Updated Staff Status", rows[0].email, next);
   revalidatePath("/admin/staff");
 }
 
 export async function updateCustomerStatusAction(formData: FormData) {
+  const actor = await requireAdminActor("customers.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const next = String(formData.get("next") ?? "active");
-  await db.update(users).set({ status: next }).where(eq(users.id, id));
+  // Prevent disabling admin/staff accounts from customer list
+  await db.update(users).set({ status: next }).where(and(eq(users.id, id), eq(users.role, "customer")));
+  await log(actor.email, "Updated Customer Status", `user #${id}`, next);
   revalidatePath("/admin/customers");
 }
 
-export async function updateReviewAction(formData: FormData) {
+export async function updateEnquiryStatusAction(formData: FormData) {
+  const actor = await requireAdminActor("orders.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  const status = String(formData.get("status") ?? "open");
+  await db.update(contactEnquiries).set({ status }).where(eq(contactEnquiries.id, id));
+  await log(actor.email, "Updated Enquiry Status", `#${id}`, status);
+  revalidatePath(`/admin/custom-orders/${id}`);
+  revalidatePath("/admin/custom-orders");
+}
+
+export async function updateReviewAction(formData: FormData) {
+  const actor = await requireAdminActor("reviews.edit");
+  const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
   const status = String(formData.get("status") ?? "approved");
-  await db.update(reviews).set({ status }).where(eq(reviews.id, id));
+  const updated = await db.update(reviews).set({ status }).where(eq(reviews.id, id)).returning();
+  if (updated[0]) {
+    const productId = updated[0].productId;
+    const agg = await db
+      .select({
+        ratingSum: sql<number>`coalesce(sum(${reviews.rating}), 0)::int`,
+        reviewCount: sql<number>`count(*)::int`,
+      })
+      .from(reviews)
+      .where(and(eq(reviews.productId, productId), eq(reviews.status, "approved")));
+    await db
+      .update(products)
+      .set({
+        ratingSum: Number(agg[0]?.ratingSum ?? 0),
+        reviewCount: Number(agg[0]?.reviewCount ?? 0),
+      })
+      .where(eq(products.id, productId));
+  }
+  await log(actor.email, "Moderated Review", `#${id}`, status);
   revalidatePath("/admin/reviews");
 }
 
 export async function markNotificationsReadAction() {
+  const actor = await requireAdminActor();
   await db.update(notifications).set({ isRead: true }).where(eq(notifications.isRead, false));
+  await log(actor.email, "Cleared Notifications", "notifications", "Marked all as read");
   revalidatePath("/admin/notifications");
 }
 
 export async function retryWebhookAction(formData: FormData) {
+  const actor = await requireAdminActor("system.edit");
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  const rows = await db.select().from(webhooks).where(eq(webhooks.id, id)).limit(1);
+  if (!rows[0]) return;
   await db
     .update(webhooks)
     .set({ status: "healthy", failureCount: 0, lastReceivedAt: new Date() })
     .where(eq(webhooks.id, id));
-  await log("admin", "Retried Webhook", `#${id}`, "Webhook reset to healthy");
+  await log(actor.email, "Reset Webhook Status", rows[0].name, rows[0].endpoint);
   revalidatePath("/admin/system");
 }

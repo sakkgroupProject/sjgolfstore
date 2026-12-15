@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { desc } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { notifications } from "@/db/schema";
 import { formatDateTime } from "@/lib/format";
@@ -9,8 +9,18 @@ import { markNotificationsReadAction } from "@/app/actions/admin";
 export const dynamic = "force-dynamic";
 
 export default async function AdminNotifications() {
-  const rows = await db.select().from(notifications).orderBy(desc(notifications.id)).limit(40);
-  const unread = rows.filter((r) => !r.isRead).length;
+  const [rows, counts] = await Promise.all([
+    db.select().from(notifications).orderBy(desc(notifications.id)).limit(40),
+    db
+      .select({
+        unread: sql<number>`count(*) filter (where not ${notifications.isRead})::int`,
+        orderAlerts: sql<number>`count(*) filter (where ${notifications.type} = 'order')::int`,
+        inventoryAlerts: sql<number>`count(*) filter (where ${notifications.type} = 'inventory')::int`,
+        paymentAlerts: sql<number>`count(*) filter (where ${notifications.type} = 'payment')::int`,
+      })
+      .from(notifications),
+  ]);
+  const stat = counts[0] ?? { unread: 0, orderAlerts: 0, inventoryAlerts: 0, paymentAlerts: 0 };
 
   return (
     <div>
@@ -25,10 +35,10 @@ export default async function AdminNotifications() {
       />
 
       <div className="grid gap-4 sm:grid-cols-4">
-        <StatCard label="Unread" value={String(unread)} accent />
-        <StatCard label="Order alerts" value={String(rows.filter((r) => r.type === "order").length)} />
-        <StatCard label="Inventory alerts" value={String(rows.filter((r) => r.type === "inventory").length)} />
-        <StatCard label="Payment alerts" value={String(rows.filter((r) => r.type === "payment").length)} />
+        <StatCard label="Unread" value={String(stat.unread)} accent />
+        <StatCard label="Order alerts" value={String(stat.orderAlerts)} />
+        <StatCard label="Inventory alerts" value={String(stat.inventoryAlerts)} />
+        <StatCard label="Payment alerts" value={String(stat.paymentAlerts)} />
       </div>
 
       <div className="mt-6">

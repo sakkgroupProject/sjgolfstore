@@ -26,10 +26,17 @@ export default function AdminImport() {
         <Panel title="Product import">
           <form className="grid gap-4" action="/api/admin/import" method="post" encType="multipart/form-data">
             <label className="block cursor-pointer rounded-sm border border-dashed border-[#c9cec9] bg-[#fafbfa] px-6 py-10 text-center">
-              <input name="file" type="file" accept=".csv" className="mx-auto block text-sm" />
+              <input name="file" type="file" accept=".csv" required className="mx-auto block text-sm" />
               <span className="mt-3 block text-xs text-ink-soft">CSV up to 10 MB. Rows are validated before import.</span>
             </label>
-            <button className="btn btn-dark">Preview &amp; validate</button>
+            <div className="flex flex-wrap gap-3">
+              <button type="submit" name="mode" value="preview" className="btn btn-light flex-1">
+                Validate only (preview)
+              </button>
+              <button type="submit" name="mode" value="import" className="btn btn-dark flex-1">
+                Validate &amp; import
+              </button>
+            </div>
           </form>
 
           <div className="mt-6 border-t border-[#eef1ee] pt-4 text-sm">
@@ -37,10 +44,10 @@ export default function AdminImport() {
             <ul className="mt-2 space-y-1.5 text-xs text-ink-soft">
               {[
                 "Missing required fields (title, price, collection)",
-                "Duplicate SKU inside the file or in the catalogue",
-                "Invalid price or compare-at price",
-                "Invalid image URL",
-                "Invalid variant combination",
+                "Duplicate SKU or slug inside the uploaded CSV",
+                "Matching existing catalogue SKUs/handles are updated in place",
+                "Invalid numeric price, compare-at price, cost, or stock",
+                "Invalid image URL (must start with http:// or https://)",
                 "Unknown collection handle",
               ].map((item) => (
                 <li key={item} className="flex items-start gap-2">
@@ -50,8 +57,8 @@ export default function AdminImport() {
               ))}
             </ul>
             <p className="mt-4 text-xs text-ink-soft">
-              After import you receive a summary: rows processed, imported, updated and failed, plus a downloadable error
-              report.
+              After import or preview you receive a summary (rows processed, imported, updated, and failed) plus a
+              downloadable CSV error report when errors occur.
             </p>
           </div>
         </Panel>
@@ -68,7 +75,7 @@ export default function AdminImport() {
               <code className="mx-1 bg-[#f0f2f0] px-1">golf-clubs</code>). Unknown handles are reported as row errors.
             </p>
             <p>
-              <strong className="text-ink">Tags</strong> — comma separated. Collection automation matches tags exactly.
+              <strong className="text-ink">Tags</strong> — comma separated.
             </p>
           </div>
         </Panel>

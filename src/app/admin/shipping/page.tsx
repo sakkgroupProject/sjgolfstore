@@ -1,15 +1,22 @@
-import { asc, eq } from "drizzle-orm";
+import { asc } from "drizzle-orm";
 import { db } from "@/db";
-import { shippingRates, shippingZones } from "@/db/schema";
-import { centsToInput } from "@/lib/format";
+import { settings, shippingRates, shippingZones } from "@/db/schema";
+import { centsToInput, formatMoney } from "@/lib/format";
 import { Badge, Field, PageHeader, Panel, StatCard, Table } from "@/components/admin/ui";
 import { deleteShippingRateAction, saveShippingRateAction, saveZoneAction, toggleShippingRateAction } from "@/app/actions/admin";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminShipping() {
-  const zones = await db.select().from(shippingZones).orderBy(asc(shippingZones.id));
-  const rates = await db.select().from(shippingRates).orderBy(asc(shippingRates.priceCents));
+  const [zones, rates, settingRows] = await Promise.all([
+    db.select().from(shippingZones).orderBy(asc(shippingZones.id)),
+    db.select().from(shippingRates).orderBy(asc(shippingRates.priceCents)),
+    db.select().from(settings),
+  ]);
+
+  const settingMap = Object.fromEntries(settingRows.map((s) => [s.key, s.value]));
+  const freeThreshold = Number(settingMap.free_shipping_threshold) || 10000;
+  const originAddress = settingMap.store_address || "Orlando, FL";
 
   return (
     <div>
@@ -18,8 +25,8 @@ export default async function AdminShipping() {
       <div className="grid gap-4 sm:grid-cols-4">
         <StatCard label="Zones" value={String(zones.length)} accent />
         <StatCard label="Rates" value={String(rates.length)} />
-        <StatCard label="Free shipping over" value={`$${centsToInput(10000)}`} />
-        <StatCard label="Origin" value="Orlando, FL" hint="United States" />
+        <StatCard label="Free shipping over" value={formatMoney(freeThreshold)} />
+        <StatCard label="Origin" value={originAddress.split(",").slice(-2).join(",").trim() || originAddress} hint="Warehouse" />
       </div>
 
       <div className="mt-6 space-y-6">
@@ -85,7 +92,6 @@ export default async function AdminShipping() {
               <Field label="Type">
                 <select name="type" className="field">
                   <option value="flat">Flat rate</option>
-                  <option value="weight">Weight based</option>
                   <option value="price">Price based</option>
                 </select>
               </Field>
@@ -115,13 +121,6 @@ export default async function AdminShipping() {
             </Field>
             <button className="btn btn-dark">Add zone</button>
           </form>
-          <div className="mt-6 border-t border-[#eef1ee] pt-4 text-xs leading-relaxed text-ink-soft">
-            <p className="font-semibold text-ink">Carrier &amp; international support</p>
-            <p className="mt-1">
-              Carrier-calculated rates, customs documentation and local delivery/pickup options are configured per zone.
-              International orders display duties as collected at checkout.
-            </p>
-          </div>
         </Panel>
       </div>
     </div>

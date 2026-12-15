@@ -1,16 +1,18 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { headers } from "next/headers";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { addresses, auditLogs, passwordResetTokens, users } from "@/db/schema";
 import {
   clearFailedLogins,
   createSession,
   destroyCurrentSession,
+  getCurrentSessionId,
   getCurrentUser,
+  getRequestIp,
   hashPassword,
   hashToken,
   isLocked,
@@ -22,7 +24,8 @@ import {
   revokeSession,
   verifyPassword,
 } from "@/lib/auth";
-import { LOCKOUT_MINUTES, LOCKOUT_THRESHOLD } from "@/lib/auth-policy";
+import { LOCKOUT_THRESHOLD, RATE_LIMITS } from "@/lib/auth-policy";
+import { attachCartToUser } from "@/lib/cart";
 import {
   addressSchema,
   fieldErrors,
@@ -30,6 +33,8 @@ import {
   passwordChangeSchema,
   profileSchema,
   registerSchema,
+  resetPasswordSchema,
+  safeInternalPath,
 } from "@/lib/validation";
 
 export type FormState = {
@@ -40,25 +45,20 @@ export type FormState = {
 };
 
 const IDLE: FormState = { ok: false, message: "" };
+const DUMMY_HASH = `v2$16384$8$1$YWJjZGVmZ2hpamtsbW5vcA==$${Buffer.alloc(64).toString("base64")}`;
 
 async function clientKey(scope: string): Promise<string> {
-  const hdrs = await headers();
-  const ip = (hdrs.get("x-forwarded-for") ?? "").split(",")[0].trim() || "local";
+  const ip = (await getRequestIp()) || "unknown";
   return `${scope}:${ip}`;
 }
 
 async function audit(actor: string, action: string, resource: string, detail: string) {
   try {
-    await db.insert(auditLogs).values({ actor, action, resource, detail });
+    const ip = (await getRequestIp()) || "127.0.0.1";
+    await db.insert(auditLogs).values({ actor, action, resource, detail, ip });
   } catch {
     /* logging must never break auth */
   }
-}
-
-function safeInternalPath(value: string | undefined): string {
-  if (!value) return "/account";
-  if (!value.startsWith("/") || value.startsWith("//")) return "/account";
-  return value;
 }
 
 /* ---------------------------- login ---------------------------- */
@@ -73,7 +73,11 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
     return { ...IDLE, message: Object.values(errors)[0] ?? "Check your details.", errors };
   }
 
-  const limit = await rateLimit(await clientKey("login"), 8, 300);
+  const limit = await rateLimit(
+    await clientKey("login"),
+    RATE_LIMITS.login.limit,
+    RATE_LIMITS.login.windowSeconds,
+  );
   if (!limit.ok) {
     return { ...IDLE, message: `Too many attempts. Try again in ${Math.ceil(limit.retryAfterSeconds / 60)} minute(s).` };
   }
@@ -81,13 +85,23 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
   const rows = await db.select().from(users).where(eq(users.email, parsed.data.email)).limit(1);
   const user = rows[0];
 
-  // Constant-work path: always run a hash comparison so timing does not reveal
-  // whether the account exists.
-  const reference = "v2$16384$8$1$YWJjZGVmZ2hpamtsbW5vcA==$" + "A".repeat(88);
-  const passwordOk = verifyPassword(
-    parsed.data.password,
-    user?.passwordHash ?? reference,
-  );
+  // Always run scrypt verification first for uniform timing, then check lockout/disabled
+  // BEFORE revealing credential validity so locked/disabled accounts cannot be used as password oracles.
+  const passwordOk = verifyPassword(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
+
+  if (user && isLocked(user)) {
+    const mins = Math.max(1, Math.ceil((new Date(user.lockedUntil as Date).getTime() - Date.now()) / 60000));
+    await audit(parsed.data.email, "Blocked locked sign in", `user #${user.id}`, "Account temporarily locked");
+    return {
+      ...IDLE,
+      message: `Account temporarily locked after ${LOCKOUT_THRESHOLD} failed attempts. Try again in ${mins} minute(s).`,
+    };
+  }
+
+  if (user && user.status === "disabled") {
+    await audit(parsed.data.email, "Blocked disabled sign in", `user #${user.id}`, "Disabled account");
+    return { ...IDLE, message: "This account has been disabled. Contact support for help." };
+  }
 
   if (!user || !passwordOk) {
     if (user) await registerFailedLogin(user);
@@ -95,20 +109,15 @@ export async function loginAction(_prev: FormState, formData: FormData): Promise
     return { ...IDLE, message: "Those credentials do not match our records." };
   }
 
-  if (isLocked(user)) {
-    const mins = Math.max(1, Math.ceil((new Date(user.lockedUntil as Date).getTime() - Date.now()) / 60000));
-    return { ...IDLE, message: `Account temporarily locked after ${LOCKOUT_THRESHOLD} failed attempts. Try again in ${mins} minute(s).` };
-  }
-  if (user.status === "disabled") {
-    return { ...IDLE, message: "This account has been disabled. Contact support for help." };
-  }
-
   await clearFailedLogins(user.id);
   await createSession(user.id);
+  await attachCartToUser(user.id);
   await audit(user.email, "Signed in", `user #${user.id}`, `Role: ${user.role}`);
   revalidatePath("/", "layout");
 
-  if (user.role === "admin" || user.role === "staff") redirect("/admin/dashboard");
+  if (user.role === "admin" || user.role === "staff") {
+    redirect(redirectTo.startsWith("/admin") ? redirectTo : "/admin/dashboard");
+  }
   redirect(redirectTo);
 }
 
@@ -127,7 +136,11 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
     return { ...IDLE, message: Object.values(errors)[0] ?? "Check your details.", errors };
   }
 
-  const limit = await rateLimit(await clientKey("register"), 5, 3600);
+  const limit = await rateLimit(
+    await clientKey("register"),
+    RATE_LIMITS.register.limit,
+    RATE_LIMITS.register.windowSeconds,
+  );
   if (!limit.ok) {
     return { ...IDLE, message: "Too many accounts created from this network. Try again later." };
   }
@@ -135,25 +148,32 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
   const strength = passwordStrength(parsed.data.password);
   if (!strength.ok) return { ...IDLE, message: strength.message, field: "password" };
 
-  const existing = await db.select().from(users).where(eq(users.email, parsed.data.email)).limit(1);
+  const existing = await db.select({ id: users.id }).from(users).where(eq(users.email, parsed.data.email)).limit(1);
   if (existing[0]) {
-    return { ...IDLE, message: "An account already exists with that email. Try signing in instead." };
+    return { ...IDLE, message: "Unable to create an account with that email. Try signing in or resetting your password." };
   }
 
-  const inserted = await db
-    .insert(users)
-    .values({
-      email: parsed.data.email,
-      passwordHash: hashPassword(parsed.data.password),
-      firstName: parsed.data.firstName,
-      lastName: parsed.data.lastName,
-      acceptsMarketing: parsed.data.acceptsMarketing ?? false,
-      passwordChangedAt: new Date(),
-    })
-    .returning();
+  let createdUserId: number;
+  try {
+    const inserted = await db
+      .insert(users)
+      .values({
+        email: parsed.data.email,
+        passwordHash: hashPassword(parsed.data.password),
+        firstName: parsed.data.firstName,
+        lastName: parsed.data.lastName,
+        acceptsMarketing: parsed.data.acceptsMarketing ?? false,
+        passwordChangedAt: new Date(),
+      })
+      .returning();
+    createdUserId = inserted[0].id;
+  } catch {
+    return { ...IDLE, message: "Unable to create an account with that email. Try signing in instead." };
+  }
 
-  await createSession(inserted[0].id);
-  await audit(inserted[0].email, "Created account", `user #${inserted[0].id}`, "Customer registration");
+  await createSession(createdUserId);
+  await attachCartToUser(createdUserId);
+  await audit(parsed.data.email, "Created account", `user #${createdUserId}`, "Customer registration");
   revalidatePath("/", "layout");
   redirect("/account");
 }
@@ -163,8 +183,7 @@ export async function registerAction(_prev: FormState, formData: FormData): Prom
 export async function logoutAction() {
   const user = await getCurrentUser();
   if (user) {
-    await revokeAllSessions(user.id);
-    await audit(user.email, "Signed out", `user #${user.id}`, "All sessions revoked");
+    await audit(user.email, "Signed out", `user #${user.id}`, "Current session ended");
   }
   await destroyCurrentSession();
   revalidatePath("/", "layout");
@@ -198,7 +217,11 @@ export async function changePasswordAction(_prev: FormState, formData: FormData)
   const user = await getCurrentUser();
   if (!user) return { ...IDLE, message: "Please sign in again." };
 
-  const limit = await rateLimit(`pwchange:${user.id}`, 5, 900);
+  const limit = await rateLimit(
+    `pwchange:${user.id}`,
+    RATE_LIMITS.passwordChange.limit,
+    RATE_LIMITS.passwordChange.windowSeconds,
+  );
   if (!limit.ok) return { ...IDLE, message: "Too many attempts. Try again shortly." };
 
   const parsed = passwordChangeSchema.safeParse({
@@ -236,7 +259,9 @@ export async function saveAddressAction(_prev: FormState, formData: FormData): P
   const user = await getCurrentUser();
   if (!user) return { ...IDLE, message: "Please sign in again." };
 
+  const rawId = Number(formData.get("id") ?? 0);
   const parsed = addressSchema.safeParse({
+    id: Number.isInteger(rawId) && rawId > 0 ? rawId : undefined,
     label: String(formData.get("label") ?? "Home"),
     firstName: String(formData.get("firstName") ?? ""),
     lastName: String(formData.get("lastName") ?? ""),
@@ -254,85 +279,163 @@ export async function saveAddressAction(_prev: FormState, formData: FormData): P
     return { ...IDLE, message: Object.values(errors)[0] ?? "Check the address fields.", errors };
   }
 
+  const { id: addressId, ...addressFields } = parsed.data;
+
+  if (addressId) {
+    if (addressFields.isDefault) {
+      await db.update(addresses).set({ isDefault: false }).where(eq(addresses.userId, user.id));
+    }
+    await db
+      .update(addresses)
+      .set(addressFields)
+      .where(and(eq(addresses.id, addressId), eq(addresses.userId, user.id)));
+    revalidatePath("/account/addresses");
+    return { ok: true, message: "Address updated." };
+  }
+
   const existing = await db.select({ id: addresses.id }).from(addresses).where(eq(addresses.userId, user.id));
   if (existing.length >= 10) return { ...IDLE, message: "You have reached the maximum of 10 saved addresses." };
 
-  if (parsed.data.isDefault) {
+  const shouldDefault = addressFields.isDefault || existing.length === 0;
+  if (shouldDefault) {
     await db.update(addresses).set({ isDefault: false }).where(eq(addresses.userId, user.id));
   }
-  await db.insert(addresses).values({ ...parsed.data, userId: user.id });
+  await db.insert(addresses).values({ ...addressFields, isDefault: shouldDefault, userId: user.id });
   revalidatePath("/account/addresses");
   return { ok: true, message: "Address saved." };
+}
+
+export async function setDefaultAddressAction(formData: FormData) {
+  const user = await getCurrentUser();
+  if (!user) return;
+  const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  await db.update(addresses).set({ isDefault: false }).where(eq(addresses.userId, user.id));
+  await db.update(addresses).set({ isDefault: true }).where(and(eq(addresses.id, id), eq(addresses.userId, user.id)));
+  revalidatePath("/account/addresses");
 }
 
 export async function deleteAddressAction(id: number) {
   const user = await getCurrentUser();
   if (!user) return;
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  const target = await db
+    .select({ id: addresses.id, isDefault: addresses.isDefault })
+    .from(addresses)
+    .where(and(eq(addresses.id, id), eq(addresses.userId, user.id)))
+    .limit(1);
+  if (!target[0]) return;
+
   await db.delete(addresses).where(and(eq(addresses.id, id), eq(addresses.userId, user.id)));
+
+  if (target[0].isDefault) {
+    const next = await db
+      .select({ id: addresses.id })
+      .from(addresses)
+      .where(eq(addresses.userId, user.id))
+      .orderBy(desc(addresses.id))
+      .limit(1);
+    if (next[0]) {
+      await db.update(addresses).set({ isDefault: true }).where(eq(addresses.id, next[0].id));
+    }
+  }
   revalidatePath("/account/addresses");
 }
 
 /* ---------------------------- password reset ---------------------------- */
 
+const RESET_UNIFORM_MESSAGE =
+  "If an account exists for that email address, password reset instructions have been issued.";
+
 export async function requestPasswordResetAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const parsed = loginSchema.pick({ email: true }).safeParse({ email: String(formData.get("email") ?? "") });
-  const limit = await rateLimit(await clientKey("pwreset"), 4, 900);
-  if (!limit.ok) {
-    return { ok: true, message: "If that email exists, a reset link is on its way." };
-  }
-  if (!parsed.success) {
-    return { ok: true, message: "If that email exists, a reset link is on its way." };
+  const limit = await rateLimit(
+    await clientKey("pwreset"),
+    RATE_LIMITS.passwordReset.limit,
+    RATE_LIMITS.passwordReset.windowSeconds,
+  );
+  if (!limit.ok || !parsed.success) {
+    return { ok: true, message: RESET_UNIFORM_MESSAGE };
   }
 
   const rows = await db.select().from(users).where(eq(users.email, parsed.data.email)).limit(1);
-  if (rows[0]) {
-    const token = (await import("node:crypto")).randomBytes(32).toString("base64url");
+  if (rows[0] && rows[0].status !== "disabled") {
+    const token = randomBytes(32).toString("base64url");
     await db.insert(passwordResetTokens).values({
       userId: rows[0].id,
       tokenHash: hashToken(token),
       expiresAt: new Date(Date.now() + 60 * 60 * 1000),
     });
     await audit(rows[0].email, "Requested password reset", `user #${rows[0].id}`, "Reset token issued (1 hour)");
-    // No transactional email provider is configured in this environment, so the
-    // one-time link is surfaced directly instead of being emailed.
-    return {
-      ok: true,
-      message: `Reset link generated for ${parsed.data.email}. Open /account/reset-password?token=${token} within 1 hour.`,
-    };
+
+    if (process.env.NODE_ENV !== "production") {
+      console.info(`[DEV ONLY] Password reset link for ${rows[0].email}: /account/reset-password?token=${token}`);
+    }
   }
-  return { ok: true, message: "If that email exists, a reset link is on its way." };
+  return { ok: true, message: RESET_UNIFORM_MESSAGE };
 }
 
 export async function resetPasswordAction(_prev: FormState, formData: FormData): Promise<FormState> {
-  const token = String(formData.get("token") ?? "");
-  const next = String(formData.get("password") ?? "");
-  if (!token) return { ...IDLE, message: "This reset link is invalid." };
-
-  const limit = await rateLimit(await clientKey("pwreset-use"), 8, 900);
+  const limit = await rateLimit(
+    await clientKey("pwreset-use"),
+    RATE_LIMITS.passwordResetUse.limit,
+    RATE_LIMITS.passwordResetUse.windowSeconds,
+  );
   if (!limit.ok) return { ...IDLE, message: "Too many attempts. Try again shortly." };
 
-  const strength = passwordStrength(next);
-  if (!strength.ok) return { ...IDLE, message: strength.message, field: "password" };
-
-  const rows = await db
-    .select()
-    .from(passwordResetTokens)
-    .where(eq(passwordResetTokens.tokenHash, hashToken(token)))
-    .limit(1);
-  const record = rows[0];
-  if (!record || record.usedAt || new Date(record.expiresAt) < new Date()) {
-    return { ...IDLE, message: "This reset link has expired. Request a new one." };
+  const parsed = resetPasswordSchema.safeParse({
+    token: String(formData.get("token") ?? ""),
+    password: String(formData.get("password") ?? ""),
+  });
+  if (!parsed.success) {
+    const errors = fieldErrors(parsed.error);
+    return { ...IDLE, message: Object.values(errors)[0] ?? "This reset link is invalid.", errors };
   }
 
-  await db
-    .update(users)
-    .set({ passwordHash: hashPassword(next), passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null })
-    .where(eq(users.id, record.userId));
-  await db.update(passwordResetTokens).set({ usedAt: new Date() }).where(eq(passwordResetTokens.id, record.id));
-  await revokeAllSessions(record.userId);
+  const strength = passwordStrength(parsed.data.password);
+  if (!strength.ok) return { ...IDLE, message: strength.message, field: "password" };
 
-  const account = await db.select({ email: users.email }).from(users).where(eq(users.id, record.userId)).limit(1);
-  await audit(account[0]?.email ?? "user", "Reset password", `user #${record.userId}`, "Password reset via token; sessions revoked");
+  const tokenHash = hashToken(parsed.data.token);
+  const now = new Date();
+
+  const result = await db.transaction(async (tx) => {
+    const consumed = await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(and(eq(passwordResetTokens.tokenHash, tokenHash), isNull(passwordResetTokens.usedAt)))
+      .returning();
+    const record = consumed[0];
+    if (!record || new Date(record.expiresAt) < now) {
+      return { ok: false as const, reason: "This reset link has expired. Request a new one." };
+    }
+
+    const userRows = await tx.select().from(users).where(eq(users.id, record.userId)).limit(1);
+    const targetUser = userRows[0];
+    if (!targetUser || targetUser.status === "disabled") {
+      return { ok: false as const, reason: "This account is not eligible for password reset." };
+    }
+
+    await tx
+      .update(users)
+      .set({
+        passwordHash: hashPassword(parsed.data.password),
+        passwordChangedAt: now,
+        failedLoginCount: 0,
+        lockedUntil: null,
+      })
+      .where(eq(users.id, record.userId));
+
+    return { ok: true as const, userId: record.userId, email: targetUser.email };
+  });
+
+  if (!result.ok) {
+    return { ...IDLE, message: result.reason };
+  }
+
+  await revokeAllSessions(result.userId);
+  await audit(result.email, "Reset password", `user #${result.userId}`, "Password reset via token; sessions revoked");
 
   redirect("/account/login?reset=1");
 }
@@ -343,11 +446,21 @@ export async function revokeSessionAction(formData: FormData) {
   const user = await getCurrentUser();
   if (!user) return;
   const id = Number(formData.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+
+  const currentSessionId = await getCurrentSessionId();
   await revokeSession(user.id, id);
+  await audit(user.email, "Revoked session", `session #${id}`, "Manual session revocation");
+
+  if (currentSessionId === id) {
+    await destroyCurrentSession();
+    redirect("/account/login?signedout=1");
+  }
+
   const active = await listSessions(user.id);
   if (!active.length) {
     await destroyCurrentSession();
-    redirect("/account/login");
+    redirect("/account/login?signedout=1");
   }
   revalidatePath("/account/sessions");
 }
@@ -355,8 +468,8 @@ export async function revokeSessionAction(formData: FormData) {
 export async function signOutEverywhereAction() {
   const user = await getCurrentUser();
   if (!user) return;
+  await audit(user.email, "Signed out everywhere", `user #${user.id}`, "All sessions revoked");
   await revokeAllSessions(user.id);
   await destroyCurrentSession();
   redirect("/account/login?signedout=1");
 }
-

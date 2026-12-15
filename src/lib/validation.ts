@@ -10,6 +10,24 @@ export const phoneSchema = z
   .regex(/^\+?[0-9().\s-]+$/, "Enter a valid phone number.")
   .refine((value) => value.replace(/\D/g, "").length >= 7 && value.replace(/\D/g, "").length <= 15, "Enter a valid phone number.");
 
+export const optionalPhoneSchema = z
+  .string()
+  .trim()
+  .max(30, "Phone number is too long.")
+  .refine(
+    (value) =>
+      value === "" ||
+      (/^\+?[0-9().\s-]+$/.test(value) && value.replace(/\D/g, "").length >= 7 && value.replace(/\D/g, "").length <= 15),
+    "Enter a valid phone number.",
+  );
+
+export const passwordPolicySchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters.")
+  .max(200, "Password is too long.")
+  .regex(/[A-Za-z]/, "Password must contain a letter.")
+  .regex(/\d/, "Password must contain a number.");
+
 export const loginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1, "Enter your password.").max(200),
@@ -19,38 +37,39 @@ export const registerSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required.").max(60),
   lastName: z.string().trim().min(1, "Last name is required.").max(60),
   email: emailSchema,
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters.")
-    .max(200, "Password is too long.")
-    .regex(/[A-Za-z]/, "Password must contain a letter.")
-    .regex(/\d/, "Password must contain a number."),
+  password: passwordPolicySchema,
   acceptsMarketing: z.boolean().optional().default(false),
 });
 
 export const profileSchema = z.object({
-  firstName: z.string().trim().max(60).default(""),
-  lastName: z.string().trim().max(60).default(""),
-  phone: z.string().trim().max(30).default(""),
+  firstName: z.string().trim().min(1, "First name is required.").max(60),
+  lastName: z.string().trim().min(1, "Last name is required.").max(60),
+  phone: optionalPhoneSchema.default(""),
   acceptsMarketing: z.boolean().optional().default(false),
 });
 
 export const passwordChangeSchema = z.object({
-  current: z.string().min(1, "Enter your current password."),
-  next: z.string().min(8, "New password must be at least 8 characters.").max(200),
+  current: z.string().min(1, "Enter your current password.").max(200),
+  next: passwordPolicySchema,
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(10, "This reset link is invalid.").max(200),
+  password: passwordPolicySchema,
 });
 
 export const addressSchema = z.object({
-  label: z.string().trim().max(40).default("Home"),
+  id: z.number().int().positive().optional(),
+  label: z.string().trim().min(1, "Label is required.").max(40).default("Home"),
   firstName: z.string().trim().min(1, "First name is required.").max(60),
   lastName: z.string().trim().min(1, "Last name is required.").max(60),
   address1: z.string().trim().min(3, "Street address is required.").max(160),
   address2: z.string().trim().max(160).default(""),
   city: z.string().trim().min(1, "City is required.").max(80),
-  state: z.string().trim().length(2, "Use a 2-letter state code.").toUpperCase(),
-  postalCode: z.string().trim().min(3, "ZIP is required.").max(12),
-  country: z.string().trim().max(60).default("United States"),
-  phone: z.string().trim().max(30).default(""),
+  state: z.string().trim().min(1, "State / Province is required.").max(60),
+  postalCode: z.string().trim().min(3, "ZIP / Postal code is required.").max(16),
+  country: z.string().trim().min(2).max(60).default("United States"),
+  phone: optionalPhoneSchema.default(""),
   isDefault: z.boolean().optional().default(false),
 });
 
@@ -62,9 +81,9 @@ export const checkoutSchema = z.object({
   address1: z.string().trim().min(3, "Street address is required.").max(160),
   address2: z.string().trim().max(160).default(""),
   city: z.string().trim().min(1, "City is required.").max(80),
-  state: z.string().trim().min(2).max(2).toUpperCase(),
-  postalCode: z.string().trim().min(3, "ZIP is required.").max(12),
-  country: z.string().trim().max(60).default("United States"),
+  state: z.string().trim().min(1, "State / Province is required.").max(60),
+  postalCode: z.string().trim().min(3, "ZIP / Postal code is required.").max(16),
+  country: z.string().trim().min(2).max(60).default("United States"),
   shippingRateId: z.number().int().positive(),
   cardName: z.string().trim().min(2, "Name on card is required.").max(80),
   cardNumber: z.string().min(13, "Enter a valid card number.").max(25),
@@ -83,9 +102,9 @@ export const stripeOrderSchema = z.object({
   address1: z.string().trim().min(3, "Street address is required.").max(160),
   address2: z.string().trim().max(160).default(""),
   city: z.string().trim().min(1, "City is required.").max(80),
-  state: z.string().trim().min(2).max(2).toUpperCase(),
-  postalCode: z.string().trim().min(3, "ZIP is required.").max(12),
-  country: z.string().trim().max(60).default("United States"),
+  state: z.string().trim().min(1, "State / Province is required.").max(60),
+  postalCode: z.string().trim().min(3, "ZIP / Postal code is required.").max(16),
+  country: z.string().trim().min(2).max(60).default("United States"),
   shippingRateId: z.number().int().positive(),
   notes: z.string().trim().max(500).default(""),
   createAccount: z.boolean().optional().default(false),
@@ -137,4 +156,13 @@ export function fieldErrors(error: z.ZodError): Record<string, string> {
     if (!out[key]) out[key] = issue.message;
   }
   return out;
+}
+
+export function safeInternalPath(value: string | undefined): string {
+  if (!value) return "/account";
+  const trimmed = value.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return "/account";
+  }
+  return trimmed;
 }

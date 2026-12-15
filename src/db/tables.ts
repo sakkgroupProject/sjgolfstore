@@ -410,11 +410,16 @@ export const TABLE_DDL: string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
 
-  // Performance indexes (idempotent)
+  // Sequences & Performance indexes (idempotent)
+  `CREATE SEQUENCE IF NOT EXISTS order_number_seq START WITH 10251`,
   `CREATE INDEX IF NOT EXISTS idx_products_category ON products (category_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_active_featured ON products (is_active, is_featured DESC, id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_brand ON products (brand)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_tags_gin ON products USING GIN (tags)`,
   `CREATE INDEX IF NOT EXISTS idx_products_updated ON products (updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_options_product ON product_options (product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_variants_product ON variants (product_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_variants_product_price ON variants (product_id, price_cents)`,
   `CREATE INDEX IF NOT EXISTS idx_variants_stock ON variants (inventory_qty)`,
   `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses (user_id)`,
@@ -424,6 +429,7 @@ export const TABLE_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items (order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_order ON transactions (order_id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_provider_tx_unique ON transactions (provider_tx_id) WHERE provider_tx_id <> ''`,
   `CREATE INDEX IF NOT EXISTS idx_reviews_product ON reviews (product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_inventory_history_variant ON inventory_history (variant_id)`,
   `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC)`,

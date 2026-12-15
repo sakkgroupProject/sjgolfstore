@@ -28,10 +28,27 @@ function FieldError({ state, name }: { state: FormState; name: string }) {
   return <p className="mt-1 text-xs text-red-600">{message}</p>;
 }
 
+function EyeToggle({ show, onToggle }: { show: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-soft hover:text-ink"
+      onClick={onToggle}
+      aria-label={show ? "Hide password" : "Show password"}
+    >
+      {show ? (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+      ) : (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+      )}
+    </button>
+  );
+}
+
 export function LoginForm({ redirectTo = "/account" }: { redirectTo?: string }) {
   const [state, action, pending] = useActionState(loginAction, IDLE);
   const [showPassword, setShowPassword] = useState(false);
-  
+
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="redirectTo" value={redirectTo} />
@@ -48,27 +65,16 @@ export function LoginForm({ redirectTo = "/account" }: { redirectTo?: string }) 
           </Link>
         </div>
         <div className="relative">
-          <input 
-            id="login-password" 
-            name="password" 
-            type={showPassword ? "text" : "password"} 
-            autoComplete="current-password" 
-            required 
-            className="field pr-10" 
-            placeholder="••••••••" 
+          <input
+            id="login-password"
+            name="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            required
+            className="field pr-10"
+            placeholder="••••••••"
           />
-          <button
-            type="button"
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-soft hover:text-ink"
-            onClick={() => setShowPassword((s) => !s)}
-            aria-label={showPassword ? "Hide password" : "Show password"}
-          >
-            {showPassword ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-            )}
-          </button>
+          <EyeToggle show={showPassword} onToggle={() => setShowPassword((s) => !s)} />
         </div>
         <FieldError state={state} name="password" />
       </div>
@@ -88,28 +94,43 @@ export function LoginForm({ redirectTo = "/account" }: { redirectTo?: string }) 
 
 export function RegisterForm() {
   const [state, action, pending] = useActionState(registerAction, IDLE);
+  const [showPassword, setShowPassword] = useState(false);
+
   return (
     <form action={action} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
-          <label className="label mb-2 block">First name</label>
-          <input name="firstName" autoComplete="given-name" required className="field" />
+          <label className="label mb-2 block" htmlFor="reg-first">First name</label>
+          <input id="reg-first" name="firstName" autoComplete="given-name" required maxLength={60} className="field" />
           <FieldError state={state} name="firstName" />
         </div>
         <div>
-          <label className="label mb-2 block">Last name</label>
-          <input name="lastName" autoComplete="family-name" required className="field" />
+          <label className="label mb-2 block" htmlFor="reg-last">Last name</label>
+          <input id="reg-last" name="lastName" autoComplete="family-name" required maxLength={60} className="field" />
           <FieldError state={state} name="lastName" />
         </div>
       </div>
       <div>
-        <label className="label mb-2 block">Email</label>
-        <input name="email" type="email" autoComplete="email" required className="field" />
+        <label className="label mb-2 block" htmlFor="reg-email">Email</label>
+        <input id="reg-email" name="email" type="email" autoComplete="email" required maxLength={160} className="field" />
         <FieldError state={state} name="email" />
       </div>
       <div>
-        <label className="label mb-2 block">Password</label>
-        <input name="password" type="password" autoComplete="new-password" required minLength={8} className="field" placeholder="At least 8 characters" />
+        <label className="label mb-2 block" htmlFor="reg-password">Password</label>
+        <div className="relative">
+          <input
+            id="reg-password"
+            name="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="new-password"
+            required
+            minLength={8}
+            maxLength={200}
+            className="field pr-10"
+            placeholder="At least 8 characters"
+          />
+          <EyeToggle show={showPassword} onToggle={() => setShowPassword((s) => !s)} />
+        </div>
         <FieldError state={state} name="password" />
         <PasswordMeter />
       </div>
@@ -139,8 +160,7 @@ export function RegisterForm() {
 export function PasswordMeter() {
   return (
     <p className="mt-2 text-[0.7rem] text-ink-soft">
-      Must be 8+ characters with at least one letter and one number. We hash passwords with scrypt and never store them in
-      plain text.
+      Use 8+ characters with a letter, a number, and at least one uppercase letter, symbol, or 12+ characters.
     </p>
   );
 }
@@ -150,15 +170,11 @@ export function ForgotPasswordForm() {
   return (
     <form action={action} className="space-y-4">
       <div>
-        <label className="label mb-2 block">Email</label>
-        <input name="email" type="email" autoComplete="email" required className="field" placeholder="you@example.com" />
+        <label className="label mb-2 block" htmlFor="forgot-email">Email</label>
+        <input id="forgot-email" name="email" type="email" autoComplete="email" required className="field" placeholder="you@example.com" />
+        <FieldError state={state} name="email" />
       </div>
       <Alert state={state} />
-      {state.ok && state.message.includes("/account/reset-password?token=") ? (
-        <Link href={state.message.split("Open ")[1]?.split(" within")[0] ?? "#"} className="btn btn-outline w-full">
-          Open reset link
-        </Link>
-      ) : null}
       <button type="submit" disabled={pending} className="btn btn-primary w-full py-4">
         {pending ? "Sending…" : "Send reset link"}
       </button>
@@ -173,13 +189,28 @@ export function ForgotPasswordForm() {
 
 export function ResetPasswordForm({ token }: { token: string }) {
   const [state, action, pending] = useActionState(resetPasswordAction, IDLE);
+  const [showPassword, setShowPassword] = useState(false);
+
   return (
     <form action={action} className="space-y-4">
       <input type="hidden" name="token" value={token} />
       <div>
-        <label className="label mb-2 block">New password</label>
-        <input name="password" type="password" autoComplete="new-password" required minLength={8} className="field" />
+        <label className="label mb-2 block" htmlFor="reset-password">New password</label>
+        <div className="relative">
+          <input
+            id="reset-password"
+            name="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="new-password"
+            required
+            minLength={8}
+            maxLength={200}
+            className="field pr-10"
+          />
+          <EyeToggle show={showPassword} onToggle={() => setShowPassword((s) => !s)} />
+        </div>
         <FieldError state={state} name="password" />
+        <PasswordMeter />
       </div>
       <Alert state={state} />
       <button type="submit" disabled={pending} className="btn btn-primary w-full py-4">
@@ -188,4 +219,3 @@ export function ResetPasswordForm({ token }: { token: string }) {
     </form>
   );
 }
-

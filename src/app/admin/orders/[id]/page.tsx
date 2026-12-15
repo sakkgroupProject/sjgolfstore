@@ -14,7 +14,10 @@ const FULFILLMENT = ["unfulfilled", "processing", "packed", "shipped", "partiall
 
 export default async function AdminOrderDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const rows = await db.select().from(orders).where(eq(orders.id, Number(id))).limit(1);
+  const orderId = Number(id);
+  if (!Number.isInteger(orderId) || orderId <= 0) notFound();
+
+  const rows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   const order = rows[0];
   if (!order) notFound();
 
@@ -24,6 +27,13 @@ export default async function AdminOrderDetail({ params }: { params: Promise<{ i
     db.select().from(transactions).where(eq(transactions.orderId, order.id)).orderBy(desc(transactions.id)),
     order.userId ? db.select().from(users).where(eq(users.id, order.userId)).limit(1) : Promise.resolve([]),
   ]);
+
+  const saleTx = tx.find((t) => t.type === "sale");
+  const providerName = saleTx?.provider || "Stripe";
+  const alreadyRefundedCents = tx
+    .filter((t) => t.type === "refund" && t.status === "success")
+    .reduce((sum, t) => sum + t.amountCents, 0);
+  const remainingRefundableCents = Math.max(0, order.totalCents - alreadyRefundedCents);
 
   return (
     <div>
@@ -102,20 +112,29 @@ export default async function AdminOrderDetail({ params }: { params: Promise<{ i
             <form action={refundOrderAction} className="grid gap-4 sm:grid-cols-3">
               <input type="hidden" name="orderId" value={order.id} />
               <Field label="Refund amount">
-                <input name="amount" defaultValue={centsToInput(order.totalCents)} className="field" />
+                <input
+                  name="amount"
+                  defaultValue={centsToInput(remainingRefundableCents)}
+                  disabled={remainingRefundableCents === 0}
+                  className="field"
+                />
               </Field>
               <Field label="Reason">
-                <select name="reason" className="field">
+                <select name="reason" disabled={remainingRefundableCents === 0} className="field">
                   {["Customer return", "Damaged in transit", "Wrong item shipped", "Price adjustment", "Goodwill credit"].map((r) => (
                     <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
               </Field>
               <div className="flex items-end">
-                <button className="btn btn-dark w-full">Process refund</button>
+                <button disabled={remainingRefundableCents === 0} className="btn btn-dark w-full disabled:opacity-50">
+                  {remainingRefundableCents === 0 ? "Fully refunded" : "Process refund"}
+                </button>
               </div>
               <p className="text-xs text-ink-soft sm:col-span-3">
-                Refunds are sent to the original payment method through SJ Pay and typically settle in 5–10 business days.
+                Remaining refundable balance: {formatMoney(remainingRefundableCents)} (refunded so far:{" "}
+                {formatMoney(alreadyRefundedCents)}). Refunds are processed via {providerName} and typically settle in 5–10
+                business days.
               </p>
             </form>
           </Panel>

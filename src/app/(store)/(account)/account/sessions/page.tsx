@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { auditLogs } from "@/db/schema";
-import { getCurrentUser, listSessions } from "@/lib/auth";
-import { LOCKOUT_THRESHOLD } from "@/lib/auth-policy";
-import { revokeSessionAction, signOutEverywhereAction } from "@/app/actions/auth";
+import { getCurrentSession, listSessions } from "@/lib/auth";
+import { LOCKOUT_MINUTES, LOCKOUT_THRESHOLD } from "@/lib/auth-policy";
+import { revokeSessionAction } from "@/app/actions/auth";
 import { formatDateTime } from "@/lib/format";
 import { SignOutEverywhereButton } from "@/components/store/account-forms";
 
@@ -28,12 +28,13 @@ function browserLabel(userAgent: string): string {
 }
 
 export default async function SecurityPage() {
-  const user = await getCurrentUser();
-  if (!user) return null;
+  const ctx = await getCurrentSession();
+  if (!ctx) return null;
+  const { user, sessionId: currentSessionId } = ctx;
 
   const [activeSessions, activity] = await Promise.all([
     listSessions(user.id),
-    db.select().from(auditLogs).where(eq(auditLogs.actor, user.email)).limit(12),
+    db.select().from(auditLogs).where(eq(auditLogs.actor, user.email)).orderBy(desc(auditLogs.id)).limit(12),
   ]);
 
   const strength = [
@@ -63,7 +64,7 @@ export default async function SecurityPage() {
                 </p>
                 <p className="text-xs text-ink-soft">Expires {formatDateTime(s.expiresAt)}</p>
               </div>
-              {s.id === activeSessions[0]?.id ? (
+              {s.id === currentSessionId ? (
                 <span className="chip border-forest text-forest">This device</span>
               ) : (
                 <form action={revokeSessionAction}>
@@ -88,7 +89,7 @@ export default async function SecurityPage() {
               ))}
               <li className="flex items-start gap-2">
                 <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-forest" />
-                Locks for {LOCKOUT_THRESHOLD} failed attempts in a row
+                Locks for {LOCKOUT_MINUTES} minutes after {LOCKOUT_THRESHOLD} failed attempts
               </li>
             </ul>
           </div>

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { products, reviews } from "@/db/schema";
 import { formatDate } from "@/lib/format";
@@ -9,26 +9,34 @@ import { updateReviewAction } from "@/app/actions/admin";
 export const dynamic = "force-dynamic";
 
 export default async function AdminReviews() {
-  const rows = await db
-    .select({ review: reviews, product: products })
-    .from(reviews)
-    .leftJoin(products, eq(products.id, reviews.productId))
-    .orderBy(desc(reviews.id))
-    .limit(60);
+  const [rows, statsRows] = await Promise.all([
+    db
+      .select({ review: reviews, product: products })
+      .from(reviews)
+      .leftJoin(products, eq(products.id, reviews.productId))
+      .orderBy(desc(reviews.id))
+      .limit(60),
+    db
+      .select({
+        total: sql<number>`count(*)::int`,
+        pending: sql<number>`count(*) filter (where ${reviews.status} = 'pending')::int`,
+        approved: sql<number>`count(*) filter (where ${reviews.status} = 'approved')::int`,
+        avg: sql<number>`coalesce(avg(${reviews.rating}), 0)`,
+      })
+      .from(reviews),
+  ]);
 
-  const pending = rows.filter((r) => r.review.status === "pending").length;
-  const approved = rows.filter((r) => r.review.status === "approved").length;
-  const avg = rows.length ? (rows.reduce((s, r) => s + r.review.rating, 0) / rows.length).toFixed(1) : "0.0";
+  const stat = statsRows[0] ?? { total: 0, pending: 0, approved: 0, avg: 0 };
 
   return (
     <div>
       <PageHeader title="Reviews" subtitle="Moderate customer reviews before they appear on product pages" />
 
       <div className="grid gap-4 sm:grid-cols-4">
-        <StatCard label="Total reviews" value={String(rows.length)} accent />
-        <StatCard label="Pending moderation" value={String(pending)} />
-        <StatCard label="Approved" value={String(approved)} />
-        <StatCard label="Average rating" value={`${avg} / 5`} />
+        <StatCard label="Total reviews" value={String(stat.total)} accent />
+        <StatCard label="Pending moderation" value={String(stat.pending)} />
+        <StatCard label="Approved" value={String(stat.approved)} />
+        <StatCard label="Average rating" value={`${Number(stat.avg).toFixed(1)} / 5`} />
       </div>
 
       <div className="mt-6">
@@ -47,7 +55,7 @@ export default async function AdminReviews() {
                 </td>
                 <td className="py-3 pr-4">{review.customerName}</td>
                 <td className="py-3 pr-4">{"★".repeat(review.rating)}</td>
-                <td className="py-3 pr-4 max-w-sm">
+                <td className="max-w-sm py-3 pr-4">
                   <span className="block font-medium">{review.title}</span>
                   <span className="block text-xs text-ink-soft">{review.body}</span>
                 </td>
@@ -55,7 +63,7 @@ export default async function AdminReviews() {
                 <td className="py-3 pr-4"><Badge>{review.status}</Badge></td>
                 <td className="py-3">
                   <div className="flex gap-1.5">
-                    {["approved", "rejected", "flagged"].map((s) => (
+                    {["approved", "rejected", "pending"].map((s) => (
                       <form key={s} action={updateReviewAction}>
                         <input type="hidden" name="id" value={review.id} />
                         <input type="hidden" name="status" value={s} />
