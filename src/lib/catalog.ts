@@ -126,6 +126,8 @@ async function attachVariants(rows: { product: Product; category: Category | nul
   });
 }
 
+const getSearchSynonyms = cache(async () => db.select().from(searchSynonyms));
+
 async function expandSearchTerms(rawQuery: string): Promise<string[]> {
   const cleaned = rawQuery.trim();
   if (!cleaned) return [];
@@ -133,7 +135,7 @@ async function expandSearchTerms(rawQuery: string): Promise<string[]> {
   const terms = new Set<string>([cleaned]);
 
   try {
-    const synonymRows = await db.select().from(searchSynonyms);
+    const synonymRows = await getSearchSynonyms();
     for (const row of synonymRows) {
       const termLower = row.term.toLowerCase();
       const synsLower = (row.synonyms ?? []).map((s) => s.toLowerCase());

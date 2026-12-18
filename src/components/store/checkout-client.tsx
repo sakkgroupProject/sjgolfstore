@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { LockKeyhole, RotateCcw } from "lucide-react";
 import {
   placeOrderAction,
+  placeFreeOrderAction,
   createPaymentIntentAction,
   placeStripeOrderAction,
   type CheckoutPayload,
@@ -88,7 +89,7 @@ export function CheckoutClient({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [discountCode, setDiscountCode] = useState(initialDiscount);
-  const [discountMsg, setDiscountMsg] = useState("");
+  const [discountMsg, setDiscountMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [stripePromise] = useState(() => getStripe());
   const [stripeClientSecret, setStripeClientSecret] = useState<string | null>(null);
@@ -253,6 +254,33 @@ export function CheckoutClient({
       return;
     }
     setError(res.error ?? "We could not complete your order. Please review your details.");
+  };
+
+  const submitFreeOrder = async () => {
+    setPending(true);
+    setError("");
+    const res = await placeFreeOrderAction({
+      email: form.email,
+      phone: form.phone,
+      firstName: form.firstName,
+      lastName: form.lastName,
+      address1: form.address1,
+      address2: form.address2,
+      city: form.city,
+      state: form.state,
+      postalCode: form.postalCode,
+      country: form.country,
+      shippingRateId: effectiveRateId,
+      notes: form.notes,
+      createAccount: form.createAccount,
+    });
+    setPending(false);
+    if (res.ok && res.orderNumber) {
+      const tokenParam = res.confirmationToken ? `&token=${encodeURIComponent(res.confirmationToken)}` : "";
+      router.push(`/checkout/confirmation?number=${res.orderNumber}${tokenParam}`);
+      return;
+    }
+    setError(res.error ?? "We could not complete your free order.");
   };
 
   if (!lines.length) {
@@ -495,6 +523,24 @@ export function CheckoutClient({
                 <div className="size-8 animate-spin rounded-full border-2 border-forest border-t-transparent" />
                 <p className="mt-4 text-sm font-medium text-ink-soft">Initializing secure Stripe checkout…</p>
               </div>
+            ) : total === 0 ? (
+              <div className="space-y-6">
+                <div className="rounded-sm border border-emerald-800/20 bg-emerald-50/60 p-5">
+                  <h2 className="text-lg font-medium text-forest">No payment required</h2>
+                  <p className="mt-1 text-sm text-ink-soft">
+                    Your discount covers the entire order total ({formatMoney(0)}). Confirm below to place your order.
+                  </p>
+                </div>
+                {error ? <p className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
+                <div className="flex items-center justify-between gap-4">
+                  <button type="button" onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
+                    ← Back to shipping
+                  </button>
+                  <button type="button" onClick={submitFreeOrder} disabled={pending} className="btn btn-primary px-8">
+                    {pending ? "Processing…" : "Complete free order"}
+                  </button>
+                </div>
+              </div>
             ) : isStripeConfigured && stripeClientSecret && stripePromise ? (
               <div className="space-y-6">
                 <div>
@@ -523,6 +569,24 @@ export function CheckoutClient({
                 <div className="border-t border-line pt-4">
                   <button type="button" onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
                     ← Back to shipping
+                  </button>
+                </div>
+              </div>
+            ) : isStripeConfigured ? (
+              <div className="space-y-6">
+                {error ? (
+                  <p className="border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
+                ) : (
+                  <p className="border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    Unable to initialize payment form. Please check your shipping details or try again.
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-4">
+                  <button type="button" onClick={() => setStep(2)} className="text-xs uppercase tracking-[0.16em] text-ink-soft underline decoration-line underline-offset-4">
+                    ← Back to shipping
+                  </button>
+                  <button type="button" onClick={() => initOrUpdatePaymentIntent(3)} className="btn btn-outline px-6">
+                    Retry payment setup
                   </button>
                 </div>
               </div>
@@ -592,13 +656,13 @@ export function CheckoutClient({
           <div className="mt-4 border-t border-line pt-4">
             {initialDiscount ? (
               <div className="flex items-center justify-between gap-3">
-                <span className="chip border-forest text-forest">{discountCode}</span>
+                <span className="chip border-forest text-forest">{initialDiscount}</span>
                 <button
                   type="button"
                   onClick={async () => {
                     await removeDiscountAction();
                     setDiscountCode("");
-                    setDiscountMsg("");
+                    setDiscountMsg(null);
                     router.refresh();
                     if (step === 3) await initOrUpdatePaymentIntent(3);
                   }}
@@ -619,7 +683,10 @@ export function CheckoutClient({
                   type="button"
                   onClick={async () => {
                     const res = await applyDiscountAction(discountCode);
-                    setDiscountMsg(res.ok ? `${res.code} applied` : res.error);
+                    setDiscountMsg({
+                      ok: res.ok,
+                      text: res.ok ? `${res.code} applied` : res.error,
+                    });
                     router.refresh();
                     if (res.ok && step === 3) await initOrUpdatePaymentIntent(3);
                   }}
@@ -629,7 +696,9 @@ export function CheckoutClient({
                 </button>
               </div>
             )}
-            {discountMsg ? <p className="mt-2 text-xs text-forest">{discountMsg}</p> : null}
+            {discountMsg ? (
+              <p className={`mt-2 text-xs ${discountMsg.ok ? "text-forest" : "text-red-600"}`}>{discountMsg.text}</p>
+            ) : null}
             <p className="mt-2 text-[0.7rem] text-ink-soft">Try WELCOME20, GOLF50 or FREESHIP</p>
           </div>
 

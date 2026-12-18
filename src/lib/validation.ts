@@ -110,6 +110,8 @@ export const stripeOrderSchema = z.object({
   createAccount: z.boolean().optional().default(false),
 });
 
+export const freeOrderSchema = stripeOrderSchema.omit({ paymentIntentId: true });
+
 export const contactSchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(80),
   email: emailSchema,

@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { addresses, settings, shippingRates, shippingZones, taxRegions } from "@/db/schema";
+import { addresses, shippingRates, shippingZones, taxRegions } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { computeTotals, DEFAULT_FREE_SHIPPING_THRESHOLD_CENTS, findDiscount, getCartLines, getExistingCart } from "@/lib/cart";
+import { getSettingsMap } from "@/lib/settings";
 import { CheckoutClient } from "@/components/store/checkout-client";
 
 export const metadata: Metadata = {
@@ -31,11 +32,11 @@ export default async function CheckoutPage() {
         shippingLabel: "Standard Shipping",
       };
 
-  const [zoneRows, rateRows, taxRows, settingRows, user, discountRow] = await Promise.all([
+  const [zoneRows, rateRows, taxRows, settingMap, user, discountRow] = await Promise.all([
     db.select().from(shippingZones).where(eq(shippingZones.isActive, true)),
     db.select().from(shippingRates).where(eq(shippingRates.isActive, true)),
     db.select().from(taxRegions).where(eq(taxRegions.isActive, true)),
-    db.select().from(settings),
+    getSettingsMap(),
     getCurrentUser(),
     cart?.discountCode ? findDiscount(cart.discountCode) : Promise.resolve(null),
   ]);
@@ -44,8 +45,7 @@ export default async function CheckoutPage() {
     ? await db.select().from(addresses).where(eq(addresses.userId, user.id)).orderBy(desc(addresses.isDefault), desc(addresses.id))
     : [];
 
-  const guestSetting = settingRows.find((s) => s.key === "guest_checkout")?.value;
-  const guestCheckoutAllowed = guestSetting !== "false";
+  const guestCheckoutAllowed = settingMap.guest_checkout !== "false";
 
   return (
     <CheckoutClient

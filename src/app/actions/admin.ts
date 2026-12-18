@@ -30,7 +30,7 @@ import {
   type ProductImage,
   type UserRow,
 } from "@/db/schema";
-import { getRequestIp, hashPassword, requireStaff } from "@/lib/auth";
+import { can, getRequestIp, hashPassword, requireStaff } from "@/lib/auth";
 import { stripe } from "@/lib/stripe";
 import { dollarsToCents, slugify } from "@/lib/format";
 
@@ -46,7 +46,8 @@ async function requireAdminActor(permission?: string): Promise<UserRow> {
       .where(eq(staffUsers.email, user.email))
       .limit(1);
     const perms = staffRows[0]?.permissions ?? [];
-    if (perms.length && !perms.includes("*") && !perms.includes(permission)) {
+    const allowed = perms.length > 0 ? perms.includes("*") || perms.includes(permission) : can(user, permission);
+    if (!allowed) {
       throw new Error("Forbidden: insufficient permissions.");
     }
   }
@@ -504,13 +505,23 @@ export async function saveDiscountAction(formData: FormData) {
   const actor = await requireAdminActor("discounts.edit");
   const code = String(formData.get("code") ?? "").toUpperCase().trim();
   if (!code) return;
-  const type = String(formData.get("type") ?? "percentage");
-  const starts = String(formData.get("startsAt") ?? "");
-  const ends = String(formData.get("endsAt") ?? "");
+  const rawType = String(formData.get("type") ?? "percentage");
+  const type = ["percentage", "fixed", "free_shipping", "bxgy"].includes(rawType) ? rawType : "percentage";
+  const rawStatus = String(formData.get("status") ?? "active");
+  const status = ["active", "scheduled", "disabled"].includes(rawStatus) ? rawStatus : "active";
+  const starts = String(formData.get("startsAt") ?? "").trim();
+  const ends = String(formData.get("endsAt") ?? "").trim();
+  const rawAppliesTo = String(formData.get("appliesTo") ?? "all");
+  const appliesTo = ["all", "products", "collections"].includes(rawAppliesTo) ? rawAppliesTo : "all";
   const rawPct = Number(formData.get("value") ?? 0);
   const parsedValue = type === "percentage"
     ? (Number.isFinite(rawPct) ? Math.min(100, Math.max(0, Math.round(rawPct))) : 0)
-    : Math.max(0, dollarsToCents(String(formData.get("value") ?? "0")));
+    : type === "fixed"
+      ? Math.max(0, dollarsToCents(String(formData.get("value") ?? "0")))
+      : 0;
+
+  const startsAt = starts ? new Date(`${starts}T00:00:00.000Z`) : null;
+  const endsAt = ends ? new Date(`${ends}T23:59:59.999Z`) : null;
 
   const values = {
     code,
@@ -518,14 +529,14 @@ export async function saveDiscountAction(formData: FormData) {
     type,
     value: parsedValue,
     minSubtotalCents: Math.max(0, dollarsToCents(String(formData.get("minSubtotal") ?? "0"))),
-    buyQuantity: Math.max(0, Number(formData.get("buyQuantity") ?? 0) || 0),
-    getQuantity: Math.max(0, Number(formData.get("getQuantity") ?? 0) || 0),
-    appliesTo: String(formData.get("appliesTo") ?? "all"),
+    buyQuantity: Math.max(0, Math.floor(Number(formData.get("buyQuantity") ?? 0) || 0)),
+    getQuantity: Math.max(0, Math.floor(Number(formData.get("getQuantity") ?? 0) || 0)),
+    appliesTo,
     appliesToRef: String(formData.get("appliesToRef") ?? "").trim(),
-    usageLimit: Math.max(0, Number(formData.get("usageLimit") ?? 0) || 0),
-    status: String(formData.get("status") ?? "active"),
-    startsAt: starts ? new Date(starts) : null,
-    endsAt: ends ? new Date(ends) : null,
+    usageLimit: Math.max(0, Math.floor(Number(formData.get("usageLimit") ?? 0) || 0)),
+    status,
+    startsAt: startsAt && !Number.isNaN(startsAt.getTime()) ? startsAt : null,
+    endsAt: endsAt && !Number.isNaN(endsAt.getTime()) ? endsAt : null,
   };
   const existing = await db.select().from(discounts).where(eq(discounts.code, code)).limit(1);
   if (existing[0]) await db.update(discounts).set(values).where(eq(discounts.id, existing[0].id));

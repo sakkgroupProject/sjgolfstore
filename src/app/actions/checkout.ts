@@ -27,7 +27,7 @@ import {
 } from "@/lib/cart";
 import { getCurrentUser, getRequestIp, rateLimit } from "@/lib/auth";
 import { RATE_LIMITS } from "@/lib/auth-policy";
-import { checkoutSchema, stripeOrderSchema, fieldErrors, luhnValid } from "@/lib/validation";
+import { checkoutSchema, freeOrderSchema, stripeOrderSchema, fieldErrors, luhnValid } from "@/lib/validation";
 import { createConfirmationToken, isStripeConfigured, stripe } from "@/lib/stripe";
 
 export type CheckoutResult = {
@@ -297,7 +297,9 @@ async function finalizeOrderInDb(params: {
       await tx
         .update(discounts)
         .set({ usageCount: sql`${discounts.usageCount} + 1` })
-        .where(eq(discounts.code, totals.discountCode));
+        .where(
+          sql`${discounts.code} = ${totals.discountCode} AND (${discounts.usageLimit} = 0 OR ${discounts.usageCount} < ${discounts.usageLimit})`,
+        );
     }
 
     await tx.insert(inventoryHistory).values(
@@ -342,6 +344,10 @@ async function finalizeOrderInDb(params: {
 }
 
 export async function placeOrderAction(payload: CheckoutPayload): Promise<CheckoutResult> {
+  if (isStripeConfigured()) {
+    return { ok: false, error: "Please complete payment using Stripe." };
+  }
+
   const user = await getCurrentUser();
   if (!user && !(await isGuestCheckoutAllowed())) {
     return { ok: false, error: "Please sign in to complete your order." };
@@ -492,11 +498,22 @@ export async function createPaymentIntentAction(params: {
     };
   }
 
+  if (totals.totalCents === 0) {
+    return {
+      ok: true,
+      isConfigured: true,
+      totalCents: 0,
+      totals,
+    };
+  }
+
   if (totals.totalCents < 50) {
     return {
       ok: false,
       isConfigured: true,
-      error: "Order total must be at least $0.50 to process a card payment.",
+      totalCents: totals.totalCents,
+      totals,
+      error: "Card orders must be at least $0.50 after discounts.",
     };
   }
 
@@ -824,6 +841,70 @@ export async function finalizeStripeOrderFromIntent(paymentIntentId: string): Pr
   }
 
   return result;
+}
+
+export type FreeOrderPayload = Omit<StripeOrderPayload, "paymentIntentId">;
+
+export async function placeFreeOrderAction(payload: FreeOrderPayload): Promise<CheckoutResult> {
+  const user = await getCurrentUser();
+  if (!user && !(await isGuestCheckoutAllowed())) {
+    return { ok: false, error: "Please sign in to complete your order." };
+  }
+
+  const parsed = freeOrderSchema.safeParse(payload);
+  if (!parsed.success) {
+    const errors = fieldErrors(parsed.error);
+    return { ok: false, error: Object.values(errors)[0] ?? "Please review your details.", errors };
+  }
+
+  const ip = (await getRequestIp()) || "unknown";
+  const limit = await rateLimit(`checkout:${ip}`, RATE_LIMITS.checkout.limit, RATE_LIMITS.checkout.windowSeconds);
+  if (!limit.ok) return { ok: false, error: "Too many orders submitted right now. Please wait a moment and retry." };
+
+  const v = parsed.data;
+  const cart = await getOrCreateCart();
+  const lines = await getCartLines(cart.id);
+  if (!lines.length) return { ok: false, error: "Your cart is empty." };
+
+  const totals = await computeTotals({
+    lines,
+    discountCode: cart.discountCode,
+    state: v.state,
+    country: v.country,
+    shippingRateId: v.shippingRateId,
+  });
+
+  if (totals.totalCents !== 0) {
+    return { ok: false, error: "Order total is not $0.00. Please complete payment." };
+  }
+
+  return finalizeOrderInDb({
+    cartId: cart.id,
+    lines,
+    totals,
+    userId: user?.id ?? null,
+    address: {
+      email: v.email,
+      phone: v.phone,
+      firstName: v.firstName,
+      lastName: v.lastName,
+      address1: v.address1,
+      address2: v.address2,
+      city: v.city,
+      state: v.state,
+      postalCode: v.postalCode,
+      country: v.country || "United States",
+      notes: v.notes,
+      subscribeUpdates: v.createAccount,
+    },
+    payment: {
+      provider: "SJ Pay",
+      providerTxId: `free_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      amountCents: 0,
+      cardBrand: "Promo",
+      last4: "0000",
+    },
+  });
 }
 
 export async function latestOrderAction() {
